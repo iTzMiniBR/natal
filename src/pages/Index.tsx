@@ -6,7 +6,7 @@ import LeoConstellation from "@/components/LeoConstellation";
 import LetterOverlay from "@/components/LetterOverlay";
 // where tapping the flower leads. While it is empty, tapping the flower only
 // throws petals
-const FLOWER_URL = "https://itzminibr.github.io/RosaEterna/";
+const FLOWER_URL = "https://itzminibr.github.io/rosaeterna/";
 
 // where tapping the teddy bear leads: a little page of its own, in a new tab
 const BEAR_URL = "https://itzminibr.github.io/ursinho/";
