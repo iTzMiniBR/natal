@@ -1,0 +1,349 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 84% 4.9%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 84% 4.9%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 84% 4.9%;
+
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214.3 31.8% 91.4%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 222.2 84% 4.9%;
+
+    --radius: 0.5rem;
+
+    --sidebar-background: 0 0% 98%;
+
+    --sidebar-foreground: 240 5.3% 26.1%;
+
+    --sidebar-primary: 240 5.9% 10%;
+
+    --sidebar-primary-foreground: 0 0% 98%;
+
+    --sidebar-accent: 240 4.8% 95.9%;
+
+    --sidebar-accent-foreground: 240 5.9% 10%;
+
+    --sidebar-border: 220 13% 91%;
+
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+
+  .dark {
+    --background: 222.2 84% 4.9%;
+    --foreground: 210 40% 98%;
+
+    --card: 222.2 84% 4.9%;
+    --card-foreground: 210 40% 98%;
+
+    --popover: 222.2 84% 4.9%;
+    --popover-foreground: 210 40% 98%;
+
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+
+    --secondary: 217.2 32.6% 17.5%;
+    --secondary-foreground: 210 40% 98%;
+
+    --muted: 217.2 32.6% 17.5%;
+    --muted-foreground: 215 20.2% 65.1%;
+
+    --accent: 217.2 32.6% 17.5%;
+    --accent-foreground: 210 40% 98%;
+
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 217.2 32.6% 17.5%;
+    --input: 217.2 32.6% 17.5%;
+    --ring: 212.7 26.8% 83.9%;
+    --sidebar-background: 240 5.9% 10%;
+    --sidebar-foreground: 240 4.8% 95.9%;
+    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 240 3.7% 15.9%;
+    --sidebar-accent-foreground: 240 4.8% 95.9%;
+    --sidebar-border: 240 3.7% 15.9%;
+    --sidebar-ring: 217.2 91.2% 59.8%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+@layer base {
+  :root {
+    /* Natal ASCII palette — centralized (night sky) */
+    --ink: #04070f;
+    --ink-2: #070d1b;
+    --ink-3: #0d1728;
+    --snow: #dff1ff;
+    --pine: #4fd88d;
+    --gold: #ffd479;
+    --berry: #e23c4a;
+    --ice: #9fd4ff;
+    --glow: #ffd479;
+  }
+
+  html,
+  body {
+    background-color: var(--ink);
+  }
+}
+
+@layer utilities {
+  .paper-grain {
+    opacity: 0.16;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  /* the canvas repaints every frame, so a CSS filter on it is re-rasterised
+     every frame too — that was the stutter on taps. The glow lives in the
+     canvas bloom pass instead, and the sky gradient supplies the rest. */
+
+
+  .animate-twinkle {
+    animation: twinkle 5.4s ease-in-out infinite;
+  }
+
+  /* sky dust: each star keeps its own baseline brightness through
+     --star-alpha, while the animation only breathes around that value */
+  .animate-star {
+    animation-name: starTwinkle;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: infinite;
+  }
+
+  .animate-fairy {
+    animation: fairy 3.4s ease-in-out infinite;
+  }
+
+  /* keeps the gold star bright at all times: only the shine breathes, it never
+     fades out like the twinkle used by the background dust */
+  .animate-gold {
+    animation: goldShine 2.8s ease-in-out infinite;
+  }
+
+  .animate-fade-in {
+    animation: fadeIn 1.8s ease-out both;
+  }
+
+  .animate-pixel-in {
+    animation: pixelIn 1.1s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .font-arial {
+    font-family: Arial, Helvetica, sans-serif;
+  }
+
+  /* pixel-art face for the greeting; the fallbacks keep the blocky look if the
+     webfont ever fails to load */
+  .font-pixel {
+    font-family: "Press Start 2P", "Courier New", ui-monospace, monospace;
+    font-weight: 400;
+    letter-spacing: 0;
+  }
+
+  .animate-pop {
+    animation: popIn 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-letter-in {
+    animation: letterIn 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes letterIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pixelIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.12;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes starTwinkle {
+  0%,
+  100% {
+    opacity: calc(var(--star-alpha, 0.4) * 0.28);
+  }
+  50% {
+    opacity: var(--star-alpha, 0.4);
+  }
+}
+
+@keyframes goldShine {
+  0%,
+  100% {
+    opacity: 0.88;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ---- letter overlay ------------------------------------------------------ */
+
+/* classic airmail trim: red and navy dashes on cream, running at 45deg */
+.airmail-frame {
+  background: repeating-linear-gradient(
+    45deg,
+    #cf2732 0 11px,
+    #fbf1d8 11px 22px,
+    #1f3f86 22px 33px,
+    #fbf1d8 33px 44px
+  );
+}
+
+.animate-dim-in {
+  animation: dimIn 280ms ease-out both;
+}
+
+.animate-envelope-in {
+  animation: envelopeIn 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-letter-rise {
+  animation: letterRise 900ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both;
+}
+
+.animate-ink-in {
+  animation: inkIn 760ms ease-out 980ms both;
+}
+
+@keyframes dimIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes envelopeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 26px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes letterRise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 54px, 0) scale(0.975);
+  }
+  55% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes inkIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* garland bulbs: bright, with a short off-beat so the string looks like it is
+   chasing a current instead of pulsing as one block */
+@keyframes fairy {
+  0%,
+  100% {
+    opacity: 0.18;
+    filter: brightness(0.6);
+  }
+  42% {
+    opacity: 1;
+    filter: brightness(1.35);
+  }
+  58% {
+    opacity: 0.75;
+    filter: brightness(1.05);
+  }
+}
