@@ -869,12 +869,11 @@ const AsciiTree = ({
       const narrow = width < 640;
       // A phone gets visibly coarser glyphs on purpose: cell count is what
       // every per-frame loop and every fillText pays for, and at arm's length
-      // the difference between a 3.4px and a 4px cell is not readable, while
-      // the dropped third of the grid is.
+      // a 5px cell is still readable while cutting a large share of the grid.
       const density = narrow ? 170 : width < 1280 ? 155 : 185;
       const base = Math.min(
         narrow ? 7.4 : 6.8,
-        Math.max(narrow ? 4 : 3.2, width / density),
+        Math.max(narrow ? 5 : 3.2, width / density),
       );
       cellW = Math.min(base * quality, 11);
       cellH = cellW * 1.36;
@@ -915,10 +914,9 @@ const AsciiTree = ({
       const rect = canvas.getBoundingClientRect();
       const w = Math.max(1, rect.width);
       const h = Math.max(1, rect.height);
-      // a phone screen is small enough that a denser pixel grid is wasted work:
-      // the glyphs are already coarse there, so 1.25 keeps the edges clean
-      // without paying for 2.25x the pixels of a 1.5 cap
-      const dpr = Math.min(window.devicePixelRatio || 1, w < 640 ? 1.25 : 1.5);
+      // The canvas is a dense animation; rendering at CSS resolution on phones
+      // avoids spending extra work on pixels too small to affect the glyphs.
+      const dpr = Math.min(window.devicePixelRatio || 1, w < 640 ? 1 : 1.5);
       // the snowfall is rebuilt on every resize, and rebuilding it for a box
       // that did not actually change makes the whole sky jump
       if (w === lastW && h === lastH && dpr === lastDpr) return;
@@ -1340,17 +1338,26 @@ const AsciiTree = ({
     };
 
     let raf = 0;
-    let prev = performance.now();
+    let prev = 0;
     let smoothedMs = 16;
     let slowFrames = 0;
 
     const frame = (now: number) => {
-      const dt = Math.min(0.05, (now - prev) / 1000);
+      if (document.hidden) return;
+
+      const narrow = width < 640;
+      const frameInterval = narrow ? 1000 / 30 : 0;
+      if (prev > 0 && now - prev < frameInterval) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+
+      const dt = prev === 0 ? 0 : Math.min(0.05, (now - prev) / 1000);
       prev = now;
       elapsed += dt;
 
       smoothedMs += (dt * 1000 - smoothedMs) * 0.06;
-      if (smoothedMs > 23) slowFrames++;
+      if (smoothedMs > (narrow ? 38 : 23)) slowFrames++;
       else slowFrames = Math.max(0, slowFrames - 2);
       // only step down after a long, clearly slow stretch and only by a little.
       // Coarser cells mean far fewer fillText calls, but a sudden jump makes
@@ -1417,7 +1424,6 @@ const AsciiTree = ({
       const cosPitch = Math.cos(pitch);
       const sinPitch = Math.sin(pitch);
 
-      const narrow = width < 640;
       // the snow ring and the outer gifts are wider than the tree itself, and
       // on a phone they were the ones deciding the zoom: the crown ended up
       // half the screen wide. Fit the crown on narrow screens and let the
@@ -1508,6 +1514,9 @@ const AsciiTree = ({
         let pzz = pos[i3 + 2];
 
         const m = mat[i];
+        // The foliage cloud is oversampled for a phone's coarser grid; props,
+        // lights and ornaments keep their full point detail.
+        if (narrow && m === MAT.FOLIAGE && i % 3 !== 0) continue;
 
         // the letter flaps: Rodrigues rotation of every MAIL_PAPER point around
         // the exported pivot line. Done before the camera so it is a real
@@ -2291,10 +2300,21 @@ const AsciiTree = ({
       raf = requestAnimationFrame(frame);
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      } else {
+        prev = 0;
+        raf = requestAnimationFrame(frame);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     raf = requestAnimationFrame(frame);
 
     return () => {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       observer.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
