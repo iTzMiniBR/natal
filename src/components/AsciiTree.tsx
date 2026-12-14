@@ -1359,10 +1359,9 @@ const AsciiTree = ({
       smoothedMs += (dt * 1000 - smoothedMs) * 0.06;
       if (smoothedMs > (narrow ? 38 : 23)) slowFrames++;
       else slowFrames = Math.max(0, slowFrames - 2);
-      // only step down after a long, clearly slow stretch and only by a little.
-      // Coarser cells mean far fewer fillText calls, but a sudden jump makes
-      // the whole drawing visibly change resolution, so it is a last resort.
-      if (slowFrames > 45 && quality < 1.75 && cellW < 10) {
+      // Keep the ASCII scale steady on phones; changing cell size is especially
+      // noticeable on a small screen. Desktop can still trade detail for speed.
+      if (!narrow && slowFrames > 45 && quality < 1.75 && cellW < 10) {
         quality *= 1.08;
         slowFrames = 0;
         applyMetrics();
