@@ -732,16 +732,17 @@ const AsciiTree = ({
       // gets a thinner sky instead of dropping frames
       const phone = width < 640;
       const farTotal = Math.round(
-        Math.min(430, Math.max(phone ? 180 : 240, area / 4200)),
+        Math.min(430, Math.max(phone ? 110 : 240, area / 4200)),
       );
       const nearTotal = Math.round(
-        Math.min(160, Math.max(phone ? 52 : 64, area / 12000)),
+        Math.min(160, Math.max(phone ? 32 : 64, area / 12000)),
       );
       for (let i = 0; i < farTotal; i++) farFlakes.push(rollFlake(false, false));
       for (let i = 0; i < nearTotal; i++) nearFlakes.push(rollFlake(false, true));
     };
 
     let quality = 1;
+    let mobileFoliageStride = 3;
     let bloomTick = 0;
 
     const BLOOM_DIV = 3;
@@ -1346,7 +1347,7 @@ const AsciiTree = ({
       if (document.hidden) return;
 
       const narrow = width < 640;
-      const frameInterval = narrow ? 1000 / 30 : 0;
+      const frameInterval = narrow ? 1000 / 24 : 0;
       if (prev > 0 && now - prev < frameInterval) {
         raf = requestAnimationFrame(frame);
         return;
@@ -1357,10 +1358,14 @@ const AsciiTree = ({
       elapsed += dt;
 
       smoothedMs += (dt * 1000 - smoothedMs) * 0.06;
-      if (smoothedMs > (narrow ? 38 : 23)) slowFrames++;
+      if (smoothedMs > (narrow ? 44 : 23)) slowFrames++;
       else slowFrames = Math.max(0, slowFrames - 2);
-      // Keep the ASCII scale steady on phones; changing cell size is especially
-      // noticeable on a small screen. Desktop can still trade detail for speed.
+      // Thin foliage under load on phones without changing the ASCII cell size.
+      if (narrow && slowFrames > 45 && mobileFoliageStride < 9) {
+        mobileFoliageStride = Math.min(9, mobileFoliageStride + 2);
+        slowFrames = 0;
+      }
+      // Desktop can trade detail for speed; phone glyphs keep a fixed size.
       if (!narrow && slowFrames > 45 && quality < 1.75 && cellW < 10) {
         quality *= 1.08;
         slowFrames = 0;
@@ -1515,7 +1520,7 @@ const AsciiTree = ({
         const m = mat[i];
         // The foliage cloud is oversampled for a phone's coarser grid; props,
         // lights and ornaments keep their full point detail.
-        if (narrow && m === MAT.FOLIAGE && i % 3 !== 0) continue;
+        if (narrow && m === MAT.FOLIAGE && i % mobileFoliageStride !== 0) continue;
 
         // the letter flaps: Rodrigues rotation of every MAIL_PAPER point around
         // the exported pivot line. Done before the camera so it is a real
@@ -1873,9 +1878,8 @@ const AsciiTree = ({
       if (bctx) {
         // The bloom is a second full glyph pass over the same cells, purely for
         // a soft halo. A phone cannot afford it twice per frame, so there it is
-        // redrawn on alternate frames while the layer keeps being composited:
-        // one frame of lag on a glow is invisible, half the text draws is not.
-        if (!narrow || (bloomTick & 1) === 0) {
+        // redrawn less often while the layer keeps being composited.
+        if (!narrow || bloomTick % 3 === 0) {
           bctx.setTransform(1, 0, 0, 1, 0, 0);
           bctx.clearRect(0, 0, bloomLayer.width, bloomLayer.height);
           bctx.setTransform(bloomScale, 0, 0, bloomScale, 0, 0);
