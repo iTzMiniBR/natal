@@ -6,7 +6,20 @@ import { makeTextShape, type TextPoint } from "./textShape";
 
 type BurstKind = "peony" | "ring" | "willow" | "heart" | "star" | "text";
 
-const VOLUME_KINDS: BurstKind[] = ["heart", "star", "peony", "ring", "willow"];
+const VOLUME_KINDS: BurstKind[] = [
+  "star",
+  "peony",
+  "ring",
+  "willow",
+  "star",
+  "peony",
+  "willow",
+  "ring",
+  "star",
+  "peony",
+  "ring",
+  "heart",
+];
 
 type BurstSpec = {
   start: number;
@@ -402,11 +415,11 @@ export function createFireworks(
     const kindRoll = rng();
     const kind: BurstKind =
       forcedKind ??
-      (kindRoll < 0.28
+      (kindRoll < 0.4
         ? "peony"
-        : kindRoll < 0.46
+        : kindRoll < 0.58
           ? "ring"
-          : kindRoll < 0.58
+          : kindRoll < 0.7
             ? "willow"
             : kindRoll < 0.8
               ? "heart"
@@ -504,7 +517,7 @@ export function createFireworks(
   const launch = (count = 16, scale = 1, spacing = 0.13) => {
     for (let i = 0; i < count; i++) {
       const delay = i * spacing + rng() * 0.1;
-      // Cycle through shapes so every volley opens with hearts and stars.
+      // Keep heart-shaped shells occasional in celebratory volleys.
       pending.push(
         makeBurst(delay, (0.85 + rng() * 0.45) * scale, VOLUME_KINDS[i % VOLUME_KINDS.length]),
       );

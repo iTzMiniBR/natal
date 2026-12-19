@@ -130,7 +130,7 @@ function computeResolution() {
   const w = Math.max(280, window.innerWidth);
   const h = Math.max(280, window.innerHeight);
   // Chunk size scales with the SHORT side while keeping details legible on phones.
-  let pixel = Math.max(4, Math.round(Math.min(w, h) / 150));
+  let pixel = Math.max(3.7, Math.round(Math.min(w, h) / 150));
   let iw = Math.ceil(w / pixel);
   let ih = Math.ceil(h / pixel);
   while (iw * ih > MAX_INTERNAL_PIXELS) {
@@ -205,7 +205,6 @@ export function createChristmasScene(
   const gifts = createGifts(shared);
   scene.add(gifts);
 
-  // Created before the props so the mailbox can still throw a yard volley.
   const fireworks = createFireworks(shared);
   scene.add(fireworks.group);
 
@@ -1461,7 +1460,6 @@ export function createChristmasScene(
       playSfx(radioOn ? "radioOn" : "radioOff");
     } else if (hit.id === "mailbox") {
       playSfx("mailbox");
-      fireworks.launch();
       options.onOpenLetter?.("natal");
     } else if (hit.id === "treeLetter") {
       playSfx("mail");
@@ -1626,8 +1624,6 @@ export function createChristmasScene(
       skyShow?.setMoonScale(moonNow);
       moonSphere.radius = sky.moon.radius * moonNow * 1.1;
     }
-    sky.moonGifs.update(dt, camera);
-
     // Gentle breathing of the local lights (the star light brightens with charge)
     for (let i = 0; i < LIGHT_COUNT; i++) {
       const wave = 0.76 + 0.3 * Math.sin(elapsed * lightSpeed[i] + lightPhase[i]);
@@ -1645,6 +1641,10 @@ export function createChristmasScene(
       globePhase === "reveal" || globePhase === "inside" || globePhase === "exit";
     const renderingSky =
       skyPhase === "reveal" || skyPhase === "inside" || skyPhase === "exit";
+
+    if (!renderingCabin && !renderingGlobe && !renderingSky) {
+      sky.moonGifs.update(dt, camera);
+    }
 
     // Yard fireworks belong to the tree scene only: hide and clear them the
     // moment the player leaves (Leo flight, cabin, snow globe or sky show).

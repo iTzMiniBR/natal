@@ -162,6 +162,17 @@ export function createSkyShowScene(
   const tmpC = new THREE.Vector3();
 
   const updateAurora = (dt: number) => {
+    if (!pointerActive) {
+      for (let i = 0; i < sky.aurora.layers.length; i++) {
+        const state = auroraStates[i];
+        state.touch += (0 - state.touch) * (1 - Math.exp(-dt * 2.4));
+        sky.aurora.setLayer(i, state.hue, clamp01(state.touch));
+      }
+      pointerWasActive = false;
+      prevPointerX = pointerX;
+      return;
+    }
+
     const moveX = pointerActive && pointerWasActive ? pointerX - prevPointerX : 0;
     for (let i = 0; i < sky.aurora.layers.length; i++) {
       const layer = sky.aurora.layers[i];

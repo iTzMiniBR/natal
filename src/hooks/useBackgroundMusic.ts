@@ -73,6 +73,10 @@ export function useBackgroundMusic() {
     let radioOn = false;
     let radioVol = 0;
     let radioTarget = 0;
+    let pageHidden = false;
+    let resumeMusicOnForeground = false;
+    let resumeOnGesture = false;
+    let resumeAttemptPending = false;
     let santaPassing = false;
     let bellsVol = 0;
     let bellsTarget = 0;
@@ -114,7 +118,7 @@ export function useBackgroundMusic() {
 
     const pulseFrame = () => {
       rafPulse = 0;
-      if (disposed || !radioOn) return;
+      if (disposed || !radioOn || pageHidden || document.visibilityState === "hidden") return;
       let beat = 0;
       if (analyser && freqData) {
         analyser.getByteFrequencyData(
@@ -137,7 +141,13 @@ export function useBackgroundMusic() {
       rafPulse = requestAnimationFrame(pulseFrame);
     };
     const startPulseLoop = () => {
-      if (!disposed && radioOn && !rafPulse) {
+      if (
+        !disposed &&
+        radioOn &&
+        !pageHidden &&
+        document.visibilityState !== "hidden" &&
+        !rafPulse
+      ) {
         rafPulse = requestAnimationFrame(pulseFrame);
       }
     };
@@ -186,11 +196,13 @@ export function useBackgroundMusic() {
         bellsTarget = 1;
         bellsEl.currentTime = 0;
         bellsEl.volume = 0;
-        bellsEl.play().catch(() => {});
+        if (!pageHidden && document.visibilityState !== "hidden") {
+          bellsEl.play().catch(() => {});
+        }
         applyVolumes();
         window.clearTimeout(hoHoTimeout);
         hoHoTimeout = window.setTimeout(() => {
-          if (disposed || !santaPassing) return;
+          if (disposed || !santaPassing || pageHidden || document.visibilityState === "hidden") return;
           hoHoEl.currentTime = 0;
           hoHoEl.volume = SANTA_HOHO_VOLUME;
           hoHoEl.play().catch(() => {});
@@ -208,8 +220,70 @@ export function useBackgroundMusic() {
     let started = false;
     let disposed = false;
 
+    const currentMusic = () => (radioOn ? radioEl : tracks[active].el);
+    const pauseForBackground = () => {
+      if (pageHidden) return;
+      pageHidden = true;
+      resumeMusicOnForeground = started || radioOn || !currentMusic().paused;
+      for (const tr of tracks) tr.el.pause();
+      radioEl.pause();
+      bellsEl.pause();
+      hoHoEl.pause();
+      stopPulseLoop();
+    };
+    const resumeCurrentMusic = () => {
+      if (
+        disposed ||
+        pageHidden ||
+        document.visibilityState === "hidden" ||
+        resumeAttemptPending
+      ) {
+        return;
+      }
+      const current = currentMusic();
+      if (radioOn) ensureAnalyser();
+      resumeAttemptPending = true;
+      current
+        .play()
+        .then(() => {
+          resumeAttemptPending = false;
+          resumeOnGesture = false;
+          if (!radioOn && !started) {
+            started = true;
+            tracks[active].target = 1;
+          }
+          if (radioOn) startPulseLoop();
+        })
+        .catch((error: unknown) => {
+          resumeAttemptPending = false;
+          if (disposed) return;
+          resumeOnGesture = true;
+          if (
+            error instanceof DOMException &&
+            (error.name === "NotAllowedError" || error.name === "AbortError")
+          ) {
+            return;
+          }
+          console.warn("Não foi possível retomar a música:", error);
+        });
+    };
+    const resumeFromBackground = () => {
+      if (!pageHidden || document.visibilityState === "hidden") return;
+      pageHidden = false;
+      if (!resumeMusicOnForeground) return;
+      resumeMusicOnForeground = false;
+      resumeCurrentMusic();
+    };
+
     const startCrossfade = () => {
-      if (fadingOut !== -1 || radioOn) return;
+      if (
+        fadingOut !== -1 ||
+        radioOn ||
+        pageHidden ||
+        document.visibilityState === "hidden"
+      ) {
+        return;
+      }
       const cur = active;
       const nxt = 1 - cur;
       const incoming = tracks[nxt];
@@ -245,7 +319,18 @@ export function useBackgroundMusic() {
     });
 
     const begin = () => {
-      if (started || disposed) return;
+      if (disposed || pageHidden || document.visibilityState === "hidden") return;
+      if (resumeOnGesture) {
+        resumeCurrentMusic();
+        return;
+      }
+      if (started) {
+        return;
+      }
+      if (radioOn) {
+        resumeCurrentMusic();
+        return;
+      }
       const tr = tracks[active];
       tr.el
         .play()
@@ -276,19 +361,23 @@ export function useBackgroundMusic() {
         radioEl.currentTime = 0;
         radioVol = 0;
         radioEl.volume = 0;
-        radioEl.play().catch(() => {
-          if (!radioOn || disposed) return;
-          // Could not start radio: restore ambient loop instead of silence.
-          radioOn = false;
-          stopPulseLoop();
-          radioTarget = 0;
-          radioVol = 0;
-          radioEl.volume = 0;
-          if (started) {
-            tracks[active].target = 1;
-            tracks[active].el.play().catch(() => {});
-          }
-        });
+        if (!pageHidden && document.visibilityState !== "hidden") {
+          radioEl.play().catch(() => {
+            if (!radioOn || disposed) return;
+            // Could not start radio: restore ambient loop instead of silence.
+            radioOn = false;
+            stopPulseLoop();
+            radioTarget = 0;
+            radioVol = 0;
+            radioEl.volume = 0;
+            if (started) {
+              tracks[active].target = 1;
+              tracks[active].el.play().catch(() => {});
+            }
+          });
+        } else {
+          resumeMusicOnForeground = true;
+        }
         radioTarget = 1;
       } else {
         // Radio fades out; ambient loop fades back in.
@@ -318,6 +407,39 @@ export function useBackgroundMusic() {
     for (const evt of gestureEvents) {
       window.addEventListener(evt, begin, { passive: true });
     }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        pauseForBackground();
+      } else if (pageHidden) {
+        const shouldResume = resumeMusicOnForeground;
+        resumeFromBackground();
+        if (!shouldResume && !started && !radioOn) begin();
+      } else {
+        if (!started) {
+          if (radioOn) resumeCurrentMusic();
+          else begin();
+        } else if (currentMusic().paused) {
+          resumeCurrentMusic();
+        }
+      }
+    };
+    const onPageHide = () => pauseForBackground();
+    const onPageShow = () => {
+      if (pageHidden) {
+        const shouldResume = resumeMusicOnForeground;
+        resumeFromBackground();
+        if (!shouldResume && !started && !radioOn) begin();
+      } else if (!started) {
+        if (radioOn) resumeCurrentMusic();
+        else begin();
+      } else if (currentMusic().paused) {
+        resumeCurrentMusic();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
 
     const timer = window.setInterval(() => {
       if (disposed) return;
@@ -377,7 +499,13 @@ export function useBackgroundMusic() {
       }
 
       // Safety net: if a track ended without timeupdate scheduling the fade.
-      if (started && !radioOn && fadingOut === -1) {
+      if (
+        started &&
+        !radioOn &&
+        fadingOut === -1 &&
+        !pageHidden &&
+        document.visibilityState !== "hidden"
+      ) {
         const el = tracks[active].el;
         if (el.ended) {
           el.currentTime = 0;
@@ -401,6 +529,9 @@ export function useBackgroundMusic() {
       for (const evt of gestureEvents) {
         window.removeEventListener(evt, begin);
       }
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       tracks.forEach((tr, i) => {
         tr.el.removeEventListener("timeupdate", onTimeUpdate(i));
         tr.el.removeEventListener("ended", onEnded(i));
