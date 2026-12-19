@@ -1683,7 +1683,7 @@ export function createChristmasScene(
       if (fireworks.group.visible) fireworks.update(elapsed, camera);
       sky.shootingStars.update(dt, camera);
       starCharge.update(elapsed);
-      leo.update(elapsed, dt, camera);
+      if (leo.group.visible) leo.update(elapsed, dt, camera);
     }
 
     // Edge fog only while the radio track is on (smooth fade in/out).

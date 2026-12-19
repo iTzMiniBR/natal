@@ -91,6 +91,7 @@ type GifAsset = {
 };
 
 const assetCache = new Map<string, Promise<GifAsset>>();
+const frameImageData = new WeakMap<GifFrame, ImageData>();
 
 function loadGifAsset(url: string): Promise<GifAsset> {
   const cached = assetCache.get(url);
@@ -190,11 +191,12 @@ function drawFrame(player: Player) {
 
   const { width, height, left, top } = frame.dims;
   player.patchCtx.clearRect(0, 0, asset.width, asset.height);
-  player.patchCtx.putImageData(
-    new ImageData(new Uint8ClampedArray(frame.patch), width, height),
-    left,
-    top,
-  );
+  let imageData = frameImageData.get(frame);
+  if (!imageData) {
+    imageData = new ImageData(frame.patch, width, height);
+    frameImageData.set(frame, imageData);
+  }
+  player.patchCtx.putImageData(imageData, left, top);
   ctx.drawImage(player.patch, 0, 0);
   player.prev = frame;
   player.texture.needsUpdate = true;
@@ -333,10 +335,13 @@ export function createMoonGifs(
       }
       for (const player of players) {
         player.elapsed = (player.elapsed + dt * 1000) % player.asset.duration;
-        let index = 0;
-        for (let i = 0; i < player.asset.starts.length; i++) {
-          if (player.elapsed >= player.asset.starts[i]) index = i;
-          else break;
+        let index = player.frameIndex;
+        if (player.elapsed < player.asset.starts[index]) index = 0;
+        while (
+          index + 1 < player.asset.starts.length &&
+          player.elapsed >= player.asset.starts[index + 1]
+        ) {
+          index++;
         }
         if (index !== player.frameIndex || !player.drawn) {
           player.frameIndex = index;

@@ -113,13 +113,8 @@ export function useBackgroundMusic() {
     };
 
     const pulseFrame = () => {
-      if (disposed) return;
-      rafPulse = requestAnimationFrame(pulseFrame);
-      if (!radioOn) {
-        smoothPulse += (0 - smoothPulse) * 0.12;
-        pulseRef.current = smoothPulse < 0.001 ? 0 : smoothPulse;
-        return;
-      }
+      rafPulse = 0;
+      if (disposed || !radioOn) return;
       let beat = 0;
       if (analyser && freqData) {
         analyser.getByteFrequencyData(
@@ -139,8 +134,19 @@ export function useBackgroundMusic() {
       if (beat > smoothPulse) smoothPulse += (beat - smoothPulse) * 0.65;
       else smoothPulse += (beat - smoothPulse) * 0.14;
       pulseRef.current = smoothPulse;
+      rafPulse = requestAnimationFrame(pulseFrame);
     };
-    rafPulse = requestAnimationFrame(pulseFrame);
+    const startPulseLoop = () => {
+      if (!disposed && radioOn && !rafPulse) {
+        rafPulse = requestAnimationFrame(pulseFrame);
+      }
+    };
+    const stopPulseLoop = () => {
+      if (rafPulse) cancelAnimationFrame(rafPulse);
+      rafPulse = 0;
+      smoothPulse = 0;
+      pulseRef.current = 0;
+    };
 
     const smoothSeam = (x: number) => {
       const k = Math.max(0, Math.min(1, x));
@@ -266,6 +272,7 @@ export function useBackgroundMusic() {
         // Ambient loop fades out smoothly; radio takes over.
         for (const tr of tracks) tr.target = 0;
         ensureAnalyser();
+        startPulseLoop();
         radioEl.currentTime = 0;
         radioVol = 0;
         radioEl.volume = 0;
@@ -273,6 +280,7 @@ export function useBackgroundMusic() {
           if (!radioOn || disposed) return;
           // Could not start radio: restore ambient loop instead of silence.
           radioOn = false;
+          stopPulseLoop();
           radioTarget = 0;
           radioVol = 0;
           radioEl.volume = 0;
@@ -284,6 +292,7 @@ export function useBackgroundMusic() {
         radioTarget = 1;
       } else {
         // Radio fades out; ambient loop fades back in.
+        stopPulseLoop();
         radioTarget = 0;
         if (!started) {
           begin();
@@ -382,7 +391,7 @@ export function useBackgroundMusic() {
       pulseRef.current = 0;
       setterRef.current = () => {};
       santaSetterRef.current = () => {};
-      cancelAnimationFrame(rafPulse);
+      if (rafPulse) cancelAnimationFrame(rafPulse);
       window.clearInterval(timer);
       window.clearTimeout(hoHoTimeout);
       if (audioCtx) {
