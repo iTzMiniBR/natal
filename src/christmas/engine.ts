@@ -129,9 +129,8 @@ type SkyPhase = "none" | "enter" | "reveal" | "inside" | "exit" | "return";
 function computeResolution() {
   const w = Math.max(280, window.innerWidth);
   const h = Math.max(280, window.innerHeight);
-  // Chunk size scales with the SHORT side so narrow phone screens get big,
-  // readable pixel blocks instead of tiny 2px dots.
-  let pixel = Math.max(5, Math.round(Math.min(w, h) / 150));
+  // Chunk size scales with the SHORT side while keeping details legible on phones.
+  let pixel = Math.max(4, Math.round(Math.min(w, h) / 150));
   let iw = Math.ceil(w / pixel);
   let ih = Math.ceil(h / pixel);
   while (iw * ih > MAX_INTERNAL_PIXELS) {

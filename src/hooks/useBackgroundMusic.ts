@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
 
-const TRACKS = ["/music/its-snowtime.mp3", "/music/christmas-festive-fun-loop.mp3"];
-const RADIO_TRACK = "/music/jingle-bell-brazzilian.mp3";
+const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+const TRACKS = [
+  assetUrl("music/its-snowtime.mp3"),
+  assetUrl("music/christmas-festive-fun-loop.mp3"),
+];
+const RADIO_TRACK = assetUrl("music/jingle-bell-brazzilian.mp3");
 
 /** Very low master volume: cozy background presence only. */
 const MASTER_VOLUME = 0.09;
@@ -15,8 +19,8 @@ const FADE_RATE = 1 / 3.8;
 const RADIO_FADE_RATE = 1 / 1.1;
 const TICK_MS = 50;
 
-const SANTA_BELLS_TRACK = "/music/sleigh-bells.mp3";
-const SANTA_HOHO_TRACK = "/music/ho-ho-ho.mp3";
+const SANTA_BELLS_TRACK = assetUrl("music/sleigh-bells.mp3");
+const SANTA_HOHO_TRACK = assetUrl("music/ho-ho-ho.mp3");
 const SANTA_BELLS_VOLUME = 0.24;
 const SANTA_HOHO_VOLUME = 0.6;
 /** Fade window at each end of the bells loop so the seam never clicks. */
