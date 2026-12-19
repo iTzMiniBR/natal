@@ -106,14 +106,12 @@ const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
               aria-hidden="true"
             />
             <h2 className="font-hand text-[30px] leading-none text-[#b23a2e]">
-              Fiz um pedido
+              Faça um pedido!
             </h2>
           </div>
 
           <p className="mt-3 font-hand text-[22px] leading-[1.15] text-[#3a2b24]">
-            A estrela riscou o céu bem na hora do seu toque, e dizem que pedidos
-            feitos assim viajam mais depressa. Seja o que for que você guardou
-            no coração, o céu acabou de ouvir.
+             Dizem que estrelas cadentes podem realizar qualquer desejo. não esqueça de fechar os olhos e fazer o seu. Vai que o universo resolve te surpreender. :D
           </p>
         </section>
       </div>
