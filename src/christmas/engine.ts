@@ -545,6 +545,8 @@ export function createChristmasScene(
   };
 
   const arriveAtLeo = () => {
+    starClicks = 0;
+    starKick = 0;
     mode = "leo";
     modeT = 0;
     leoCometFade = 1;
