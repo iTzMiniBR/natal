@@ -5,6 +5,7 @@ import type { SharedUniforms } from "./shaders/common";
 import { clamp01, makeRng } from "./utils";
 
 const TRAIL_N = 128;
+const TRAIL_SPACING = 1.1;
 
 const GLOW_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -38,16 +39,14 @@ varying vec3 vColor;
 void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
-  float a = aAlpha * smoothstep(0.0, 0.1, aAlpha);
+  float t = clamp(aAlpha, 0.0, 1.0);
+  float a = aAlpha * smoothstep(0.0, 0.09, aAlpha);
   vAlpha = a * uTrail;
-  vColor = aAlpha > 0.78
-    ? vec3(1.0, 0.95, 0.75)
-    : aAlpha > 0.55
-      ? vec3(1.0, 0.82, 0.35)
-      : aAlpha > 0.32
-        ? vec3(1.0, 0.62, 0.85)
-        : vec3(0.52, 0.89, 0.88);
-  gl_PointSize = 1.8 + aAlpha * 4.4;
+  vec3 col = mix(vec3(0.5, 0.87, 0.9), vec3(0.93, 0.6, 0.86), smoothstep(0.05, 0.42, t));
+  col = mix(col, vec3(1.0, 0.78, 0.36), smoothstep(0.42, 0.72, t));
+  col = mix(col, vec3(1.0, 0.96, 0.82), smoothstep(0.76, 1.0, t));
+  vColor = col;
+  gl_PointSize = 1.3 + pow(t, 0.85) * 4.8;
 }
 `;
 
@@ -177,6 +176,7 @@ export function createComet(shared: SharedUniforms): CometHandle {
   let chargeSmooth = 0;
   let presenceSmooth = 0;
   const tmp = new THREE.Vector3();
+  const tmpPoint = new THREE.Vector3();
   const lastInsert = new THREE.Vector3();
   let hasLast = false;
 
@@ -211,45 +211,53 @@ export function createComet(shared: SharedUniforms): CometHandle {
     group.visible = presenceSmooth > 0.003;
     if (!group.visible) return;
 
-    // Star spins smoothly in flight and winds up faster while charging
-    core.rotation.y = time * (0.85 + trailStrength * 1.6 + chargeSmooth * 4.5);
-    core.rotation.z = Math.sin(time * 2.4) * 0.18 + chargeSmooth * 0.3;
-    const flutter = 0.05 * Math.sin(time * 8.2) * trailStrength;
+    // Slow graceful spin in flight; charging adds a quicker wind-up.
+    core.rotation.z = time * (0.55 + chargeSmooth * 2.6);
+    core.rotation.y =
+      Math.sin(time * 1.05 + 0.4) * 0.16 + Math.sin(time * 4.2) * 0.25 * chargeSmooth;
+    core.rotation.x = Math.sin(time * 0.78 + 0.9) * 0.12;
     const s =
       1.05 +
       chargeSmooth * 0.35 +
-      trailStrength * 0.1 +
-      flutter +
-      0.06 * Math.sin(time * 7.0) * chargeSmooth;
+      trailStrength * 0.03 +
+      0.018 * Math.sin(time * 2.8) * trailStrength +
+      0.05 * Math.sin(time * 6.5) * chargeSmooth;
     core.scale.setScalar(s);
     core.visible = presenceSmooth > 0.004;
     coreMat.opacity = presenceSmooth;
 
     glow.quaternion.copy(q);
     const glowSize =
-      7.5 + chargeSmooth * 4.5 + trailStrength * 1.8 + 0.55 * Math.sin(time * 9.0) * trailStrength;
+      7.2 + chargeSmooth * 4.2 + trailStrength * 1.1 + 0.22 * Math.sin(time * 2.7) * trailStrength;
     glow.scale.setScalar(glowSize);
     glow.visible = presenceSmooth > 0.004;
     glowMat.uniforms.uIntensity.value =
-      (1.25 +
+      (1.15 +
         chargeSmooth * 0.9 +
-        trailStrength * 0.35 +
-        0.18 * Math.sin(time * 5.0) +
-        0.1 * Math.sin(time * 8.6) * trailStrength) *
+        trailStrength * 0.25 +
+        0.08 * Math.sin(time * 2.3) +
+        0.05 * Math.sin(time * 4.8) * trailStrength) *
       presenceSmooth;
 
-    // Push trail samples when moving (skip micro steps)
+    // Push evenly spaced trail samples along the travelled segment.
     if (trailTarget > 0.01) {
       tmp.copy(position);
-      const far = !hasLast || tmp.distanceTo(lastInsert) > 0.22;
-      if (far) {
-        trailPos.copyWithin(3, 0, (TRAIL_N - 1) * 3);
-        trailPos[0] = tmp.x;
-        trailPos[1] = tmp.y;
-        trailPos[2] = tmp.z;
-        trailPosAttr.needsUpdate = true;
+      if (!hasLast) {
         lastInsert.copy(tmp);
         hasLast = true;
+      }
+      const dist = tmp.distanceTo(lastInsert);
+      if (dist >= TRAIL_SPACING * 0.7) {
+        const steps = Math.max(1, Math.min(24, Math.round(dist / TRAIL_SPACING)));
+        for (let s = 1; s <= steps; s++) {
+          tmpPoint.copy(lastInsert).lerp(tmp, s / steps);
+          trailPos.copyWithin(3, 0, (TRAIL_N - 1) * 3);
+          trailPos[0] = tmpPoint.x;
+          trailPos[1] = tmpPoint.y;
+          trailPos[2] = tmpPoint.z;
+        }
+        trailPosAttr.needsUpdate = true;
+        lastInsert.copy(tmp);
       }
     }
     trailMat.uniforms.uTrail.value = trailStrength * presenceSmooth;

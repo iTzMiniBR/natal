@@ -1,5 +1,6 @@
 import { Check, Lock, ScrollText, Sparkles, X } from "lucide-react";
 import { SECRETS, type SecretId } from "@/christmas/secrets";
+import { playSfx } from "@/christmas/sfx";
 
 type SecretsOverlayProps = {
   open: boolean;
@@ -59,13 +60,18 @@ const SecretsOverlay = ({ open, onClose, discovered }: SecretsOverlayProps) => {
 
   if (!open) return null;
 
+  const close = () => {
+    playSfx("close");
+    onClose();
+  };
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center overflow-x-hidden bg-[#05061c]/60 p-4 backdrop-blur-[3px]"
       role="dialog"
       aria-modal="true"
       aria-label="Segredos descobertos"
-      onClick={onClose}
+      onClick={close}
     >
       <div className="relative w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
         <section
@@ -143,7 +149,7 @@ const SecretsOverlay = ({ open, onClose, discovered }: SecretsOverlayProps) => {
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={close}
           aria-label="Fechar segredos"
           title="Fechar"
           className="absolute -right-2 -top-2 z-10 flex h-11 w-11 -rotate-[3deg] items-center justify-center rounded-[6px] border-2 border-[#c99a54] bg-[#24513c] text-[#fff0c9] shadow-[0_0_0_3px_#4a2a17,3px_4px_0_rgba(0,0,0,0.35)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#2d6049] active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f2c14e]"

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Star, X } from "lucide-react";
+import { Star } from "lucide-react";
 import { playSfx } from "@/christmas/sfx";
 
 export type SkyNoteKind = "wish";
@@ -75,10 +75,15 @@ const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
       role="dialog"
       aria-modal="true"
       aria-label="Fiz um pedido"
+      onClick={() => {
+        playSfx("letterClose");
+        onClose();
+      }}
       className="fixed inset-0 z-40 flex select-none items-center justify-center overflow-x-hidden bg-[#05061c]/65 p-4 backdrop-blur-[3px]"
     >
       <div
         className="relative w-full max-w-sm"
+        onClick={(e) => e.stopPropagation()}
       >
         <section
           className="relative rotate-[-0.8deg] px-6 pb-6 pt-7"
@@ -88,17 +93,6 @@ const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
             filter: "drop-shadow(0 14px 26px rgba(0,0,0,0.55))",
           }}
         >
-          <button
-            type="button"
-            aria-label="Fechar recado"
-            onClick={() => {
-              playSfx("letterClose");
-              onClose();
-            }}
-            className="absolute right-3 top-3 z-10 flex h-10 w-10 items-center justify-center rounded-full text-[#7a5a48] transition-colors hover:text-[#b23a2e] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#b23a2e]"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
           <Tape className="-top-1 left-1/2 -translate-x-1/2 rotate-2" />
           <div className="flex items-center gap-2">
             <Star
@@ -106,12 +100,12 @@ const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
               aria-hidden="true"
             />
             <h2 className="font-hand text-[30px] leading-none text-[#b23a2e]">
-              Faça um pedido!
+              Faça um desejo!
             </h2>
           </div>
 
           <p className="mt-3 font-hand text-[22px] leading-[1.15] text-[#3a2b24]">
-             Dizem que estrelas cadentes podem realizar qualquer desejo. não esqueça de fechar os olhos e fazer o seu. Vai que o universo resolve te surpreender. :D
+           Dizem que estrelas cadentes podem realizar qualquer desejo. não esqueça de fechar os olhos e fazer o seu. Vai que o universo resolve te surpreender. :D
           </p>
         </section>
       </div>

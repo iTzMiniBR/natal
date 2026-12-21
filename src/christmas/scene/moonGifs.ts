@@ -1,10 +1,12 @@
 import * as THREE from "three";
-import { parseGIF, decompressFrames, type GifFrame } from "gifuct-js";
+import type { GifFrame } from "gifuct-js";
 
 /**
  * Tiny animated GIF "stickers" pasted on the moon's visible hemisphere. At
  * normal distance they are sub-pixel specks; once the moon grows and the
- * telescope zooms in they become clearly readable.
+ * telescope zooms in they become clearly readable. Loading/animation starts
+ * only when the stickers are actually big enough to see, keeping startup and
+ * steady-state phone cost low.
  */
 
 const MEDIA: Array<{
@@ -91,7 +93,6 @@ type GifAsset = {
 };
 
 const assetCache = new Map<string, Promise<GifAsset>>();
-const frameImageData = new WeakMap<GifFrame, ImageData>();
 
 function loadGifAsset(url: string): Promise<GifAsset> {
   const cached = assetCache.get(url);
@@ -101,7 +102,8 @@ function loadGifAsset(url: string): Promise<GifAsset> {
       if (!res.ok) throw new Error(`GIF ${url} failed with ${res.status}`);
       return res.arrayBuffer();
     })
-    .then((buffer) => {
+    .then(async (buffer) => {
+      const { parseGIF, decompressFrames } = await import("gifuct-js");
       const gif = parseGIF(buffer) as { lsd: { width: number; height: number } };
       const frames = decompressFrames(gif, true);
       if (!frames.length) throw new Error(`GIF ${url} has no frames`);
@@ -168,6 +170,9 @@ type Player = {
   drawn: boolean;
 };
 
+/** Frame pixels only need to be copied once per GIF frame globally. */
+const patchImageCache = new WeakMap<GifFrame, ImageData>();
+
 function drawFrame(player: Player) {
   const { asset, ctx, canvas } = player;
   const frame = asset.frames[player.frameIndex];
@@ -190,13 +195,13 @@ function drawFrame(player: Player) {
   }
 
   const { width, height, left, top } = frame.dims;
-  player.patchCtx.clearRect(0, 0, asset.width, asset.height);
-  let imageData = frameImageData.get(frame);
-  if (!imageData) {
-    imageData = new ImageData(frame.patch, width, height);
-    frameImageData.set(frame, imageData);
+  let patchImage = patchImageCache.get(frame);
+  if (!patchImage) {
+    patchImage = new ImageData(new Uint8ClampedArray(frame.patch), width, height);
+    patchImageCache.set(frame, patchImage);
   }
-  player.patchCtx.putImageData(imageData, left, top);
+  player.patchCtx.clearRect(0, 0, asset.width, asset.height);
+  player.patchCtx.putImageData(patchImage, left, top);
   ctx.drawImage(player.patch, 0, 0);
   player.prev = frame;
   player.texture.needsUpdate = true;
@@ -205,7 +210,9 @@ function drawFrame(player: Player) {
 
 export type MoonGifsHandle = {
   group: THREE.Group;
-  update: (dt: number, camera: THREE.Camera) => void;
+  /** `active` gates loading and animation; callers enable it only when the
+   *  stickers are large enough to read. */
+  update: (dt: number, camera: THREE.Camera, active?: boolean) => void;
 };
 
 export function createMoonGifs(
@@ -231,6 +238,19 @@ export function createMoonGifs(
   const players: Player[] = [];
   const billboards: THREE.Mesh[] = [];
   const base = `${import.meta.env.BASE_URL}gifs/`;
+
+  type Sticker = {
+    mesh: THREE.Mesh;
+    material: THREE.MeshBasicMaterial;
+    placement: { size: number };
+    media: (typeof MEDIA)[number];
+  };
+  const stickers: Sticker[] = [];
+
+  const applyAspect = (mesh: THREE.Mesh, size: number, width: number, height: number) => {
+    const aspect = Math.max(0.5, Math.min(1.8, width / height));
+    mesh.scale.set(size * aspect, size, 1);
+  };
 
   ALL_PLACEMENTS.forEach((placement, i) => {
     const media = MEDIA[i % MEDIA.length];
@@ -261,87 +281,94 @@ export function createMoonGifs(
     mesh.frustumCulled = false;
     mesh.renderOrder = media.onTop ? 8 : 0;
     mesh.scale.set(placement.size, placement.size, 1);
+    // Hidden until its lazy-loaded texture is ready.
+    mesh.visible = false;
     group.add(mesh);
     if (!media.animated) billboards.push(mesh);
+    stickers.push({ mesh, material, placement, media });
+  });
 
-    const applyAspect = (width: number, height: number) => {
-      const aspect = Math.max(0.5, Math.min(1.8, width / height));
-      mesh.scale.set(placement.size * aspect, placement.size, 1);
-    };
+  let assetsStarted = false;
+  const startAssets = () => {
+    if (assetsStarted) return;
+    assetsStarted = true;
+    for (const sticker of stickers) {
+      const { mesh, material, placement, media } = sticker;
+      const url = `${base}${media.file}`;
+      if (!media.animated) {
+        loadStaticAsset(url)
+          .then((asset) => {
+            material.map = asset.texture;
+            material.needsUpdate = true;
+            applyAspect(mesh, placement.size, asset.width, asset.height);
+            mesh.visible = true;
+          })
+          .catch((error) => {
+            console.warn("Não foi possível carregar a imagem da lua:", error);
+          });
+        continue;
+      }
 
-    if (!media.animated) {
-      loadStaticAsset(`${base}${file}`)
+      loadGifAsset(url)
         .then((asset) => {
-          material.map = asset.texture;
+          const canvas = document.createElement("canvas");
+          canvas.width = asset.width;
+          canvas.height = asset.height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          const patch = document.createElement("canvas");
+          patch.width = asset.width;
+          patch.height = asset.height;
+          const patchCtx = patch.getContext("2d");
+          if (!patchCtx) return;
+          const texture = new THREE.CanvasTexture(canvas);
+          // Renderer writes linear color, so raw sRGB pixels pass through as-is:
+          // the GIFs stay as bright as the original files instead of darkening.
+          texture.colorSpace = THREE.LinearSRGBColorSpace;
+          texture.generateMipmaps = false;
+          texture.minFilter = THREE.LinearFilter;
+          texture.magFilter = THREE.LinearFilter;
+
+          const player: Player = {
+            asset,
+            canvas,
+            ctx,
+            patch,
+            patchCtx,
+            texture,
+            frameIndex: 0,
+            elapsed: 0,
+            prev: null,
+            saved: null,
+            drawn: false,
+          };
+          drawFrame(player);
+          material.map = texture;
           material.needsUpdate = true;
-          applyAspect(asset.width, asset.height);
+          applyAspect(mesh, placement.size, asset.width, asset.height);
+          mesh.visible = true;
+          players.push(player);
         })
         .catch((error) => {
-          console.warn("Não foi possível carregar a imagem da lua:", error);
+          console.warn("Não foi possível carregar o GIF da lua:", error);
         });
-      return;
     }
-
-    loadGifAsset(`${base}${file}`)
-      .then((asset) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = asset.width;
-        canvas.height = asset.height;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-        const patch = document.createElement("canvas");
-        patch.width = asset.width;
-        patch.height = asset.height;
-        const patchCtx = patch.getContext("2d");
-        if (!patchCtx) return;
-        const texture = new THREE.CanvasTexture(canvas);
-        // Renderer writes linear color, so raw sRGB pixels pass through as-is:
-        // the GIFs stay as bright as the original files instead of darkening.
-        texture.colorSpace = THREE.LinearSRGBColorSpace;
-        texture.generateMipmaps = false;
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-
-        const player: Player = {
-          asset,
-          canvas,
-          ctx,
-          patch,
-          patchCtx,
-          texture,
-          frameIndex: 0,
-          elapsed: 0,
-          prev: null,
-          saved: null,
-          drawn: false,
-        };
-        drawFrame(player);
-        material.map = texture;
-        material.needsUpdate = true;
-
-        applyAspect(asset.width, asset.height);
-        players.push(player);
-      })
-      .catch((error) => {
-        console.warn("Não foi possível carregar o GIF da lua:", error);
-      });
-  });
+  };
 
   return {
     group,
-    update: (dt, camera) => {
+    update: (dt, camera, active = true) => {
+      if (!active) return;
+      if (!assetsStarted) startAssets();
       for (const mesh of billboards) {
-        mesh.lookAt(camera.position);
+        if (mesh.visible) mesh.lookAt(camera.position);
       }
       for (const player of players) {
         player.elapsed = (player.elapsed + dt * 1000) % player.asset.duration;
-        let index = player.frameIndex;
-        if (player.elapsed < player.asset.starts[index]) index = 0;
-        while (
-          index + 1 < player.asset.starts.length &&
-          player.elapsed >= player.asset.starts[index + 1]
-        ) {
-          index++;
+        let index = 0;
+        for (let i = 0; i < player.asset.starts.length; i++) {
+          if (player.elapsed >= player.asset.starts[i]) index = i;
+          else break;
         }
         if (index !== player.frameIndex || !player.drawn) {
           player.frameIndex = index;

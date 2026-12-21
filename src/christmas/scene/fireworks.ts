@@ -6,20 +6,7 @@ import { makeTextShape, type TextPoint } from "./textShape";
 
 type BurstKind = "peony" | "ring" | "willow" | "heart" | "star" | "text";
 
-const VOLUME_KINDS: BurstKind[] = [
-  "star",
-  "peony",
-  "ring",
-  "willow",
-  "star",
-  "peony",
-  "willow",
-  "ring",
-  "star",
-  "peony",
-  "ring",
-  "heart",
-];
+const VOLUME_KINDS: BurstKind[] = ["heart", "star", "peony", "ring", "willow"];
 
 type BurstSpec = {
   start: number;
@@ -213,16 +200,19 @@ void main() {
   float rad = uSpread * ease * aScale * (0.9 + 0.18 * fract(aPhase * 5.3));
   vec3 p = uOrigin.xyz + dir * rad;
   p.y -= uGravity * k * k * uDuration * 0.55;
-  float tw = 0.78 + 0.22 * sin(age * 30.0 + aPhase * 40.0);
-  vAlpha = (1.0 - smoothstep(0.52, 1.0, k)) * tw * smoothstep(0.0, 0.045, age) * 0.62;
-  // Multi-color shell: each spark picks one of three hues, with a slow
-  // cross-fade to the next one so the burst shimmers through colors.
+  float tw = 0.68 + 0.32 * sin(age * 34.0 + aPhase * 40.0);
+  vAlpha = (1.0 - smoothstep(0.52, 1.0, k)) * tw * smoothstep(0.0, 0.045, age) * 0.78;
+  // Multi-color shell: each spark keeps one of three hues but glints towards
+  // its neighbor through the burst, so big shells shimmer instead of sitting
+  // in flat single-color clusters.
   float pick = fract(aPhase * 7.13);
-  vec3 c0 = pick < 0.33 ? uColorA : pick < 0.66 ? uColorB : uColorC;
-  vColor = c0;
+  vec3 c0 = pick < 0.34 ? uColorA : pick < 0.67 ? uColorB : uColorC;
+  vec3 c1 = pick < 0.34 ? uColorB : pick < 0.67 ? uColorC : uColorA;
+  float glint = smoothstep(0.58, 0.96, 0.5 + 0.5 * sin(age * 7.5 + aPhase * 19.0));
+  vColor = mix(c0, c1, glint * 0.38);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = aSize * (1.0 - 0.2 * k);
+  gl_PointSize = aSize * (1.0 - 0.12 * k) * (0.86 + 0.28 * tw);
 }
 `;
 
@@ -236,11 +226,13 @@ void main() {
   if (vAlpha < 0.03) discard;
   vec2 c = gl_PointCoord - 0.5;
   float d = max(abs(c.x), abs(c.y)) * 2.0;
-  if (d > 0.44) discard;
-  float edge = 1.0 - smoothstep(0.38, 0.44, d);
+  if (d > 0.47) discard;
+  float edge = 1.0 - smoothstep(0.40, 0.47, d);
+  float hot = 1.0 - smoothstep(0.0, 0.24, d);
+  vec3 col = mix(vColor, vec3(1.0), hot * 0.16);
   float a = vAlpha * edge;
   if (a < 0.02) discard;
-  gl_FragColor = uAdditive > 0.5 ? vec4(vColor * a, a) : vec4(vColor, a);
+  gl_FragColor = uAdditive > 0.5 ? vec4(col * a, a) : vec4(col, a);
 }
 `;
 
@@ -415,11 +407,11 @@ export function createFireworks(
     const kindRoll = rng();
     const kind: BurstKind =
       forcedKind ??
-      (kindRoll < 0.4
+      (kindRoll < 0.28
         ? "peony"
-        : kindRoll < 0.58
+        : kindRoll < 0.46
           ? "ring"
-          : kindRoll < 0.7
+          : kindRoll < 0.58
             ? "willow"
             : kindRoll < 0.8
               ? "heart"
@@ -438,7 +430,7 @@ export function createFireworks(
         scale *
         sizeScale,
       gravity: kind === "willow" ? 5.4 : isShape ? 1.1 : 1.7,
-      count: isShape ? 360 : kind === "ring" ? 300 : kind === "willow" ? 240 : 280,
+      count: isShape ? 320 : kind === "ring" ? 270 : kind === "willow" ? 220 : 250,
       kind,
       azimuth: band ? r.range(-band.arc, band.arc) : 0,
       altitude: band ? r.range(band.altitude[0], band.altitude[1]) : 0,
@@ -482,7 +474,9 @@ export function createFireworks(
     // Text shells carry an explicit world width instead.
     const { tanHalfV, tanHalfH } = viewTangents(camera);
     const spread =
-      spec.spreadWorld ?? dist * spec.ndcRadius * Math.min(tanHalfV, tanHalfH);
+      spec.spreadWorld !== undefined
+        ? spec.spreadWorld * sizeScale
+        : dist * spec.ndcRadius * Math.min(tanHalfV, tanHalfH);
 
     cameraBasis(camera);
     const geometry = makeBurstGeometry(spec, rng, sparkScale, rightTmp, upTmp);
@@ -517,7 +511,7 @@ export function createFireworks(
   const launch = (count = 16, scale = 1, spacing = 0.13) => {
     for (let i = 0; i < count; i++) {
       const delay = i * spacing + rng() * 0.1;
-      // Keep heart-shaped shells occasional in celebratory volleys.
+      // Cycle through shapes so every volley opens with hearts and stars.
       pending.push(
         makeBurst(delay, (0.85 + rng() * 0.45) * scale, VOLUME_KINDS[i % VOLUME_KINDS.length]),
       );
@@ -655,7 +649,11 @@ export function createFireworks(
       rocketColor.copy(rocket.colorTail).lerp(ROCKET_HEAD_COLOR, Math.max(0, 1 - j / 4));
       colAttr.setXYZ(j, rocketColor.r, rocketColor.g, rocketColor.b);
       const fade = Math.pow(1 - j / (ROCKET_TRAIL - 1), 1.6);
-      sizeAttr.setX(j, j === 0 ? 7.5 : Math.max(2.2, 6.2 - j * 0.2));
+      const rocketGrow = Math.sqrt(sparkScale);
+      sizeAttr.setX(
+        j,
+        j === 0 ? 7.5 * rocketGrow : Math.max(2.2 * rocketGrow, (6.2 - j * 0.2) * rocketGrow),
+      );
       alphaAttr.setX(j, j === 0 ? 1.0 : 0.82 * fade * trailFade);
     }
     posAttr.needsUpdate = true;

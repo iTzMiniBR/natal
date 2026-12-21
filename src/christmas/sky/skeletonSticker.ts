@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { parseGIF, decompressFrames, type GifFrame } from "gifuct-js";
+import type { GifFrame } from "gifuct-js";
 import { terrainHeight } from "../utils";
 
 /**
@@ -33,6 +33,9 @@ type Player = {
   saved: ImageData | null;
 };
 
+/** Reuse decoded frame buffers instead of allocating ImageData every frame. */
+const frameImageCache = new WeakMap<GifFrame, ImageData>();
+
 function drawFrame(player: Player) {
   const { asset, ctx, canvas } = player;
   const frame = asset.frames[player.frameIndex];
@@ -55,12 +58,13 @@ function drawFrame(player: Player) {
   }
 
   const { width, height, left, top } = frame.dims;
+  let patchImage = frameImageCache.get(frame);
+  if (!patchImage) {
+    patchImage = new ImageData(new Uint8ClampedArray(frame.patch), width, height);
+    frameImageCache.set(frame, patchImage);
+  }
   player.patchCtx.clearRect(0, 0, asset.width, asset.height);
-  player.patchCtx.putImageData(
-    new ImageData(new Uint8ClampedArray(frame.patch), width, height),
-    left,
-    top,
-  );
+  player.patchCtx.putImageData(patchImage, left, top);
   ctx.drawImage(player.patch, 0, 0);
   player.prev = frame;
   player.texture.needsUpdate = true;
@@ -92,6 +96,7 @@ export function createCabinSkeleton(cameraPosition: THREE.Vector3): SkeletonStic
   mesh.scale.set(SKELETON_HEIGHT, SKELETON_HEIGHT, 1);
   mesh.lookAt(cameraPosition);
   mesh.frustumCulled = false;
+  mesh.visible = false;
   group.add(mesh);
 
   let player: Player | null = null;
@@ -102,7 +107,8 @@ export function createCabinSkeleton(cameraPosition: THREE.Vector3): SkeletonStic
       if (!res.ok) throw new Error(`GIF ${url} failed with ${res.status}`);
       return res.arrayBuffer();
     })
-    .then((buffer) => {
+    .then(async (buffer) => {
+      const { parseGIF, decompressFrames } = await import("gifuct-js");
       const gif = parseGIF(buffer) as { lsd: { width: number; height: number } };
       const frames = decompressFrames(gif, true);
       if (!frames.length) throw new Error(`GIF ${url} has no frames`);
@@ -157,6 +163,7 @@ export function createCabinSkeleton(cameraPosition: THREE.Vector3): SkeletonStic
 
       const aspect = Math.max(0.5, Math.min(1.8, asset.width / asset.height));
       mesh.scale.set(SKELETON_HEIGHT * aspect, SKELETON_HEIGHT, 1);
+      mesh.visible = true;
     })
     .catch((error) => {
       console.warn("Não foi possível carregar o GIF do esqueleto:", error);

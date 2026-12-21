@@ -1,5 +1,6 @@
 import { Check, Eye, Lock, Orbit, X } from "lucide-react";
 import { PLANETS, type PlanetId } from "@/christmas/planets";
+import { playSfx } from "@/christmas/sfx";
 
 type PlanetsOverlayProps = {
   open: boolean;
@@ -48,6 +49,10 @@ const PlanetsOverlay = ({ open, onClose, discovered, onView }: PlanetsOverlayPro
 
   const found = new Set(discovered);
   const foundPlanets = PLANETS.filter((planet) => found.has(planet.id));
+  const close = () => {
+    playSfx("close");
+    onClose();
+  };
 
   return (
     <div
@@ -55,7 +60,7 @@ const PlanetsOverlay = ({ open, onClose, discovered, onView }: PlanetsOverlayPro
       role="dialog"
       aria-modal="true"
       aria-label="Planetas descobertos"
-      onClick={onClose}
+      onClick={close}
     >
       <div className="relative w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
         <section
@@ -146,7 +151,7 @@ const PlanetsOverlay = ({ open, onClose, discovered, onView }: PlanetsOverlayPro
 
         <button
           type="button"
-          onClick={onClose}
+          onClick={close}
           aria-label="Fechar planetas"
           title="Fechar"
           className="absolute -right-2 -top-2 z-10 flex h-11 w-11 rotate-[3deg] items-center justify-center rounded-[6px] border-2 border-[#c99a54] bg-[#24513c] text-[#fff0c9] shadow-[0_0_0_3px_#4a2a17,3px_4px_0_rgba(0,0,0,0.35)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#2d6049] active:translate-y-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f2c14e]"

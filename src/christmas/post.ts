@@ -1,5 +1,63 @@
 import * as THREE from "three";
-import { PALETTE_SIZE, PALETTE_VECTORS } from "./palette";
+import { PALETTE_VECTORS } from "./palette";
+
+// Same nearest-palette snap as the old 58-entry fragment loop, precomputed
+// into a tiny 2D atlas (z slices of an RGB cube) so mobile GPUs do one
+// texture fetch instead of ~58 weighted distance tests per pixel.
+const LUT_SIZE = 40;
+const LUT_WIDTH = LUT_SIZE * LUT_SIZE;
+const LUT_HEIGHT = LUT_SIZE;
+
+function buildPaletteLut(): THREE.DataTexture {
+  const data = new Uint8Array(LUT_WIDTH * LUT_HEIGHT * 4);
+  const palette = PALETTE_VECTORS.map((c) => [c.x, c.y, c.z] as const);
+  const toByte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  const inv = 1 / (LUT_SIZE - 1);
+  for (let iz = 0; iz < LUT_SIZE; iz++) {
+    const b = iz * inv;
+    for (let iy = 0; iy < LUT_SIZE; iy++) {
+      const g = iy * inv;
+      for (let ix = 0; ix < LUT_SIZE; ix++) {
+        const r = ix * inv;
+        let best = Infinity;
+        let bestIndex = 0;
+        for (let p = 0; p < palette.length; p++) {
+          const dr = r - palette[p][0];
+          const dg = g - palette[p][1];
+          const db = b - palette[p][2];
+          const dist = dr * dr * 0.9 + dg * dg * 1.2 + db * db * 0.7;
+          if (dist < best) {
+            best = dist;
+            bestIndex = p;
+          }
+        }
+        const chosen = palette[bestIndex];
+        const row = ix;
+        const col = iz * LUT_SIZE + iy;
+        const idx = (row * LUT_WIDTH + col) * 4;
+        data[idx] = toByte(chosen[0]);
+        data[idx + 1] = toByte(chosen[1]);
+        data[idx + 2] = toByte(chosen[2]);
+        data[idx + 3] = 255;
+      }
+    }
+  }
+  const texture = new THREE.DataTexture(
+    data,
+    LUT_WIDTH,
+    LUT_HEIGHT,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.flipY = false;
+  texture.needsUpdate = true;
+  return texture;
+}
 
 const FULLSCREEN_VERTEX = `
 varying vec2 vUv;
@@ -50,7 +108,7 @@ uniform float uFogAmount;
 uniform float uBeat;
 uniform float uFade;
 uniform float uDither;
-uniform vec3 uPalette[PALETTE_SIZE];
+uniform sampler2D tPaletteLut;
 varying vec2 vUv;
 
 float fogHash(vec2 p) {
@@ -176,16 +234,13 @@ void main() {
   float dither = bayer8(px) - 0.5;
   col += dither * 0.1 * uDither;
 
-  float best = 1e9;
-  vec3 outCol = uPalette[0];
-  for (int i = 0; i < PALETTE_SIZE; i++) {
-    vec3 diff = col - uPalette[i];
-    float dist = dot(diff * diff, vec3(0.9, 1.2, 0.7));
-    if (dist < best) {
-      best = dist;
-      outCol = uPalette[i];
-    }
-  }
+  // Quantize to the atlas grid, then fetch the precomputed palette color.
+  vec3 q = floor(clamp(col, 0.0, 1.0) * float(${LUT_SIZE - 1}) + 0.5);
+  vec2 lutUv = vec2(
+    (q.z * float(${LUT_SIZE}) + q.y + 0.5) / float(${LUT_WIDTH}),
+    (q.x + 0.5) / float(${LUT_HEIGHT})
+  );
+  vec3 outCol = texture2D(tPaletteLut, lutUv).rgb;
 
   // Cinematic curtain: applied after the palette snap so every pixel,
   // including bloom and fog, reaches true black at uFade = 1.
@@ -236,6 +291,7 @@ export class PixelPost {
   private blurMat: THREE.ShaderMaterial;
   private compositeMat: THREE.ShaderMaterial;
   private presentMat: THREE.ShaderMaterial;
+  private paletteLut: THREE.DataTexture;
   private width: number;
   private height: number;
 
@@ -243,6 +299,7 @@ export class PixelPost {
     this.renderer = renderer;
     this.width = width;
     this.height = height;
+    this.paletteLut = buildPaletteLut();
 
     this.brightMat = new THREE.ShaderMaterial({
       uniforms: {
@@ -277,9 +334,8 @@ export class PixelPost {
         uBeat: { value: 0 },
         uFade: { value: 0 },
         uDither: { value: 1 },
-        uPalette: { value: PALETTE_VECTORS },
+        tPaletteLut: { value: this.paletteLut },
       },
-      defines: { PALETTE_SIZE: String(PALETTE_SIZE) },
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: COMPOSITE_FRAGMENT,
       depthTest: false,
@@ -379,6 +435,7 @@ export class PixelPost {
     this.blurMat.dispose();
     this.compositeMat.dispose();
     this.presentMat.dispose();
+    this.paletteLut.dispose();
     (this.quad.geometry as THREE.BufferGeometry).dispose();
   }
 }

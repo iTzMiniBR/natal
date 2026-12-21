@@ -30,7 +30,7 @@ import {
 } from "./sky/skyShow";
 import { PixelPost } from "./post";
 import { clamp01, smoothstep } from "./utils";
-import { playSfx } from "./sfx";
+import { beginAmbience, playSfx, setAmbience, stopAmbience, type AmbienceMode } from "./sfx";
 import { playOlafVoice, primeOlafVoice } from "./olafVoice";
 import type { PlanetId } from "./planets";
 
@@ -38,7 +38,7 @@ export type JourneyUiMode = "tree" | "leo";
 
 export type ChristmasApp = {
   dispose: () => void;
-  /** Calls the comet back from Leo to the tree topper. */
+  /** Leaves the Leo sky and restores the tree scene. */
   returnToTree: () => void;
   /** Leaves the cabin interior and returns to the forest. */
   exitCabin: () => void;
@@ -99,9 +99,14 @@ export type ChristmasSceneOptions = {
 };
 
 const MAX_INTERNAL_PIXELS = 125000;
+/** Desired on-screen size (CSS px) of one pixel-art texel. */
+const PIXEL_SIZE = 3.7;
 
-const FLIGHT_DUR = 4.6;
-const RETURN_DUR = 4.2;
+const ASCEND_DUR = 3.45;
+const FLYBY_DUR = 1.9;
+const RETURN_DARKEN_DUR = 0.34;
+const RETURN_REVEAL_DUR = 0.56;
+const FLYBY_TRAIL_FADE_DUR = 0.55;
 
 const CABIN_ENTER_DUR = 1.8;
 const CABIN_REVEAL_DUR = 1.9;
@@ -121,24 +126,27 @@ const SKY_RETURN_DUR = 1.15;
 /** Quintic ease with zero velocity and acceleration at both ends. */
 const smootherstep = (k: number) => k * k * k * (k * (k * 6 - 15) + 10);
 
-type JourneyMode = "idle" | "ascend" | "leo" | "returnFlight";
+type JourneyMode = "idle" | "ascend" | "flyby" | "leo" | "returnFade";
 type CabinPhase = "none" | "enter" | "reveal" | "inside" | "exit" | "return";
 type GlobePhase = "none" | "enter" | "reveal" | "inside" | "exit" | "return";
 type SkyPhase = "none" | "enter" | "reveal" | "inside" | "exit" | "return";
 
 function computeResolution() {
-  const w = Math.max(280, window.innerWidth);
-  const h = Math.max(280, window.innerHeight);
-  // Chunk size scales with the SHORT side while keeping details legible on phones.
-  let pixel = Math.max(3.7, Math.round(Math.min(w, h) / 150));
-  let iw = Math.ceil(w / pixel);
-  let ih = Math.ceil(h / pixel);
+  const cssW = Math.max(280, window.innerWidth);
+  const cssH = Math.max(280, window.innerHeight);
+  // Continuous CSS-pixel blocks: the simulation renders on a grid whose
+  // texels measure ~3.7 CSS px, then the hard-snapping present pass scales
+  // that grid to the viewport without resampling blur. Larger screens fall
+  // back to a coarser grid only to respect the internal pixel budget.
+  let pixel = Math.max(PIXEL_SIZE, Math.sqrt((cssW * cssH) / MAX_INTERNAL_PIXELS));
+  let iw = Math.max(40, Math.round(cssW / pixel));
+  let ih = Math.max(30, Math.round(cssH / pixel));
   while (iw * ih > MAX_INTERNAL_PIXELS) {
-    pixel += 1;
-    iw = Math.ceil(w / pixel);
-    ih = Math.ceil(h / pixel);
+    pixel *= 1.01;
+    iw = Math.max(40, Math.round(cssW / pixel));
+    ih = Math.max(30, Math.round(cssH / pixel));
   }
-  return { pixel, iw, ih, cssW: iw * pixel, cssH: ih * pixel };
+  return { pixel, iw, ih, cssW, cssH };
 }
 
 export function createChristmasScene(
@@ -291,10 +299,8 @@ export function createChristmasScene(
   // Tree-topper charge: needs 5 taps to launch; each tap grows it + bursts particles.
   const STAR_BASE_SCALE = 1.15;
   const STAR_CLICKS_TO_LAUNCH = 5;
-  const STAR_LAUNCH_DELAY = 0.55;
   let starClicks = 0;
   let starKick = 0;
-  let starLaunchTimer = 0;
 
   // Moon: every tap makes the disc grow a step, capped at 5x its original size.
   const MOON_MAX_SCALE = 5;
@@ -307,6 +313,7 @@ export function createChristmasScene(
 
   const savedCamPos = new THREE.Vector3();
   const savedCamTarget = new THREE.Vector3();
+  const savedCamQuat = new THREE.Quaternion();
   let savedAutoRotate = true;
 
   let cabin: CabinScene | null = null;
@@ -355,6 +362,9 @@ export function createChristmasScene(
   const skyPointers = new Map<number, { x: number; y: number }>();
   let skyPinchDist = 0;
   let lastSkyZoomSent = 0;
+  let lastZoomTickMs = 0;
+  let lastZoomSfx = 0;
+  let ambienceOn = false;
 
   // Logarithmic mapping so the slider feels even across the whole zoom range.
   const skyZoomFromFov = (fov: number) =>
@@ -364,38 +374,67 @@ export function createChristmasScene(
 
   const camEndPos = new THREE.Vector3();
   const camEndTarget = new THREE.Vector3();
-
-  const flightFrom = new THREE.Vector3();
-  const flightTo = new THREE.Vector3();
-  const flightC1 = new THREE.Vector3();
-  const flightC2 = new THREE.Vector3();
+  const camEndQuat = new THREE.Quaternion();
+  const starPassStartLocal = new THREE.Vector3();
+  const starPassCtrlLocal = new THREE.Vector3();
+  const starPassEndLocal = new THREE.Vector3();
+  const starPassStartWorld = new THREE.Vector3();
+  const ascendCtrlWorld = new THREE.Vector3();
+  let leoCometFade = 0;
+  let journeyFade = 0;
+  let returnSwapped = false;
 
   const tmpVec = new THREE.Vector3();
   const tmpNerdBubble = new THREE.Vector3();
   const tmpComet = new THREE.Vector3();
   const tmpTarget = new THREE.Vector3();
+  const tmpLocal = new THREE.Vector3();
+  const tmpFollowQuat = new THREE.Quaternion();
+  const lookMat = new THREE.Matrix4();
+  const lookUp = new THREE.Vector3(0, 1, 0);
+  const FLIGHT_TAN_HALF_FOV = Math.tan((45 * Math.PI) / 360);
 
-  const setupFlight = (from: THREE.Vector3, to: THREE.Vector3) => {
-    flightFrom.copy(from);
-    flightTo.copy(to);
-    flightC1.copy(from).add(tmpVec.set(30, 90, 50));
-    flightC2.copy(to).add(tmpVec.set(24, 70, 46));
-  };
-
-  const sampleFlight = (u: number, out: THREE.Vector3) => {
-    const m = 1 - u;
-    out.set(0, 0, 0);
-    out.addScaledVector(flightFrom, m * m * m);
-    out.addScaledVector(flightC1, 3 * m * m * u);
-    out.addScaledVector(flightC2, 3 * m * u * u);
-    out.addScaledVector(flightTo, u * u * u);
-    return out;
+  const lookQuaternion = (
+    pos: THREE.Vector3,
+    target: THREE.Vector3,
+    out: THREE.Quaternion,
+  ) => {
+    lookMat.lookAt(pos, target, lookUp);
+    out.setFromRotationMatrix(lookMat);
   };
 
   const refreshLeoPose = () => {
-    const pose = getLeoCameraPose(camera.aspect);
+    const pose = getLeoCameraPose(res.iw / res.ih);
     camEndPos.copy(pose.position);
     camEndTarget.copy(pose.target);
+    lookQuaternion(camEndPos, camEndTarget, camEndQuat);
+  };
+
+  const updateStarPass = () => {
+    const aspect = res.iw / res.ih;
+    const depth = Math.max(24, camEndPos.z - camEndTarget.z - 18);
+    const halfH = depth * FLIGHT_TAN_HALF_FOV;
+    const halfW = halfH * aspect;
+    // Exaggerated diagonal: enters at the lower-left corner and exits past the
+    // upper-right corner. The quadratic control bows the streak upward early,
+    // while the end point carries it cleanly out of frame without a fade.
+    starPassStartLocal.set(-0.94 * halfW, -0.92 * halfH, -depth);
+    starPassCtrlLocal.set(-0.12 * halfW, 0.42 * halfH, -depth + 10);
+    starPassEndLocal.set(1.55 * halfW, 1.3 * halfH, -depth);
+    starPassStartWorld
+      .copy(starPassStartLocal)
+      .applyQuaternion(camEndQuat)
+      .add(camEndPos);
+    // Match the flyby's opening velocity at the ascend hand-off so the star
+    // never snaps direction between the two curves.
+    tmpVec
+      .copy(starPassCtrlLocal)
+      .applyQuaternion(camEndQuat)
+      .add(camEndPos)
+      .sub(starPassStartWorld);
+    ascendCtrlWorld
+      .copy(starPassStartWorld)
+      .addScaledVector(tmpVec, (-2 * ASCEND_DUR) / (3 * FLYBY_DUR));
   };
 
   // ---- Post pipeline ----
@@ -432,12 +471,11 @@ export function createChristmasScene(
 
   const applySize = () => {
     res = computeResolution();
-    // Canvas backing store runs at the real device resolution; the post
-    // pipeline snaps it to low-res texels so the pixel grid stays hard
-    // even on mobile browsers that ignore CSS pixelated scaling.
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const outW = Math.round(res.cssW * dpr);
-    const outH = Math.round(res.cssH * dpr);
+    // Pixel art is already hard-snapped onto the low-res grid by the present
+    // pass, so a high-DPR canvas backing only multiplies fill cost on phones
+    // without adding visible detail. Keep one backing pixel per CSS pixel.
+    const outW = Math.round(res.cssW);
+    const outH = Math.round(res.cssH);
     renderer.setPixelRatio(1);
     renderer.setSize(outW, outH, false);
     canvas.style.width = `${res.cssW}px`;
@@ -455,11 +493,12 @@ export function createChristmasScene(
     } else {
       setRenderGrid(res.iw, res.ih);
     }
-    if (mode === "leo") {
+    if (mode === "leo" || mode === "flyby") {
       refreshLeoPose();
+      updateStarPass();
       camera.position.copy(camEndPos);
+      camera.quaternion.copy(camEndQuat);
       controls.target.copy(camEndTarget);
-      camera.lookAt(camEndTarget);
     }
   };
   applySize();
@@ -484,6 +523,7 @@ export function createChristmasScene(
     modeT = 0;
     savedCamPos.copy(camera.position);
     savedCamTarget.copy(controls.target);
+    savedCamQuat.copy(camera.quaternion);
     savedAutoRotate = controls.autoRotate;
     controls.enabled = false;
     controls.autoRotate = false;
@@ -491,15 +531,14 @@ export function createChristmasScene(
     hoverStar = null;
     clearSelection();
     leo.setHover(null);
-    leo.setRegulusVisible(false);
+    leo.setRegulusVisible(true);
     leo.group.visible = true;
-    // Sky + constellation already fully present before the star takes off;
-    // only Regulus stays hidden until the comet arrives.
     leo.setReveal(1, true);
     tree.star.visible = false;
 
     refreshLeoPose();
-    setupFlight(tree.starPos, leo.regulusWorld);
+    updateStarPass();
+    leoCometFade = 0;
     comet.resetTrail(tree.starPos);
     canvas.style.cursor = "default";
     options.onScenarioChange?.(true);
@@ -508,43 +547,55 @@ export function createChristmasScene(
   const arriveAtLeo = () => {
     mode = "leo";
     modeT = 0;
-    comet.group.visible = false;
+    leoCometFade = 1;
     leo.setRegulusVisible(true);
     leo.setReveal(1);
     camera.position.copy(camEndPos);
     controls.target.copy(camEndTarget);
-    camera.lookAt(camEndTarget);
+    camera.quaternion.copy(camEndQuat);
     options.onModeChange?.("leo");
+  };
+
+  const startFlyby = () => {
+    mode = "flyby";
+    modeT = 0;
+    refreshLeoPose();
+    updateStarPass();
+    camera.position.copy(camEndPos);
+    controls.target.copy(camEndTarget);
+    camera.quaternion.copy(camEndQuat);
   };
 
   const returnToTree = () => {
     if (mode !== "leo") return;
     playSfx("return");
-    mode = "returnFlight";
+    mode = "returnFade";
     modeT = 0;
+    returnSwapped = false;
+    journeyFade = 0;
+    leoCometFade = 0;
     hoverStar = null;
     leo.setHover(null);
     clearSelection();
-    leo.group.visible = true;
-    leo.setRegulusVisible(false);
-    comet.resetTrail(leo.regulusWorld);
-    setupFlight(leo.regulusWorld, tree.starPos);
+    comet.group.visible = false;
     options.onModeChange?.("tree");
   };
 
   const finishReturn = () => {
     mode = "idle";
     modeT = 0;
+    leoCometFade = 0;
+    journeyFade = 0;
+    returnSwapped = false;
     starClicks = 0;
     starKick = 0;
-    starLaunchTimer = 0;
     comet.group.visible = false;
     tree.star.visible = true;
     leo.setReveal(0);
     leo.group.visible = false;
     camera.position.copy(savedCamPos);
     controls.target.copy(savedCamTarget);
-    camera.lookAt(savedCamTarget);
+    camera.quaternion.copy(savedCamQuat);
     controls.enabled = true;
     controls.autoRotate = savedAutoRotate;
     controls.update();
@@ -573,75 +624,118 @@ export function createChristmasScene(
   };
 
   const tickJourney = (dt: number, elapsed: number) => {
-    if (mode === "idle" || mode === "leo") return;
+    if (mode === "idle") return;
+
+    if (mode === "leo") {
+      if (leoCometFade > 0) {
+        leoCometFade = Math.max(0, leoCometFade - dt / FLYBY_TRAIL_FADE_DUR);
+        tmpComet
+          .copy(camEndPos)
+          .add(tmpVec.copy(starPassEndLocal).applyQuaternion(camEndQuat));
+        comet.update({
+          time: elapsed,
+          dt,
+          camera,
+          position: tmpComet,
+          charge: 0,
+          trail: leoCometFade,
+          presence: leoCometFade,
+        });
+        if (leoCometFade <= 0) comet.group.visible = false;
+      }
+      return;
+    }
+
     modeT += dt;
 
     if (mode === "ascend") {
-      const k = clamp01(modeT / FLIGHT_DUR);
-      // Slow lift-off, quick middle, soft arrival.
-      const ease = smootherstep(k);
-      sampleFlight(ease, tmpComet);
-      // Graceful widening spiral around the flight path (zero at both ends).
-      const swirlEnv = Math.sin(Math.PI * k);
-      const swirl = swirlEnv * swirlEnv;
-      tmpComet.x += Math.sin(k * Math.PI * 3) * 12 * swirl;
-      tmpComet.z += Math.cos(k * Math.PI * 3) * 8 * swirl;
-      tmpComet.y += Math.sin(Math.PI * ease) * 3.2;
+      const k = clamp01(modeT / ASCEND_DUR);
+      const camEase = smootherstep(clamp01((k - 0.04) / 0.96));
+      camera.position.copy(savedCamPos).lerp(camEndPos, camEase);
+      camera.quaternion.copy(savedCamQuat).slerp(camEndQuat, camEase);
+
+      // Cubic from rest at the tree to the flyby start, with its end velocity
+      // fixed to match the flyby's first tangent and speed (C1 continuity).
+      const mk = 1 - k;
+      tmpComet
+        .copy(tree.starPos)
+        .multiplyScalar(mk * mk * (1 + 2 * k))
+        .addScaledVector(ascendCtrlWorld, 3 * mk * k * k)
+        .addScaledVector(starPassStartWorld, k * k * k);
+
+      // Follow the rising star, then let go before arrival so the Leo
+      // constellation settles without a camera snap.
+      const track = smoothstep(0.03, 0.16, k) * (1 - smoothstep(0.7, 0.96, k));
+      if (track > 0) {
+        lookQuaternion(camera.position, tmpComet, tmpFollowQuat);
+        camera.quaternion.slerp(tmpFollowQuat, track);
+      }
+
       comet.update({
         time: elapsed,
         dt,
         camera,
         position: tmpComet,
         charge: 0,
-        trail: smoothstep(0.04, 0.2, k) * (1 - smoothstep(0.97, 1, k)),
+        trail: smoothstep(0.01, 0.12, k),
         presence: 1,
       });
+      if (k >= 1) startFlyby();
+      return;
+    }
 
-      const camEase = smootherstep(clamp01((k - 0.04) / 0.96));
-      camera.position.copy(savedCamPos).lerp(camEndPos, camEase);
-      camera.position.y += Math.sin(Math.PI * camEase) * 1.1;
-      tmpTarget.copy(savedCamTarget).lerp(camEndTarget, smoothstep(0.02, 0.98, k));
-      // Tiny target lead only: keeps camera pitch almost still.
-      tmpTarget.lerp(tmpComet, Math.sin(Math.PI * k) * 0.012);
-      camera.lookAt(tmpTarget);
-
+    if (mode === "flyby") {
+      const k = clamp01(modeT / FLYBY_DUR);
+      const e = k;
+      const m = 1 - e;
+      tmpLocal
+        .copy(starPassStartLocal)
+        .multiplyScalar(m * m)
+        .addScaledVector(starPassCtrlLocal, 2 * m * e)
+        .addScaledVector(starPassEndLocal, e * e);
+      tmpComet
+        .copy(camEndPos)
+        .add(tmpVec.copy(tmpLocal).applyQuaternion(camEndQuat));
+      comet.update({
+        time: elapsed,
+        dt,
+        camera,
+        position: tmpComet,
+        charge: 0,
+        trail: 1,
+        presence: 1,
+      });
       if (k >= 1) arriveAtLeo();
       return;
     }
 
-    if (mode === "returnFlight") {
-      const k = clamp01(modeT / RETURN_DUR);
-      const ease = smootherstep(k);
-      sampleFlight(ease, tmpComet);
-      const swirlEnv = Math.sin(Math.PI * k);
-      const swirl = swirlEnv * swirlEnv;
-      tmpComet.x += Math.sin(k * Math.PI * 3) * 12 * swirl;
-      tmpComet.z += Math.cos(k * Math.PI * 3) * 8 * swirl;
-      tmpComet.y += Math.sin(Math.PI * ease) * 3.2;
-      comet.update({
-        time: elapsed,
-        dt,
-        camera,
-        position: tmpComet,
-        charge: 0,
-        trail: smoothstep(0.02, 0.14, k) * (1 - smoothstep(0.88, 1, k)),
-        presence: 1,
-      });
-
-      const camEase = smootherstep(clamp01(k / 0.96));
-      camera.position.copy(camEndPos).lerp(savedCamPos, camEase);
-      camera.position.y += Math.sin(Math.PI * camEase) * 1.1;
-      tmpTarget.copy(camEndTarget).lerp(savedCamTarget, smoothstep(0.02, 0.98, k));
-      tmpTarget.lerp(tmpComet, Math.sin(Math.PI * k) * 0.012);
-      camera.lookAt(tmpTarget);
-
+    if (mode === "returnFade") {
+      if (!returnSwapped) {
+        if (modeT < RETURN_DARKEN_DUR) {
+          journeyFade = smootherstep(clamp01(modeT / RETURN_DARKEN_DUR));
+          return;
+        }
+        returnSwapped = true;
+        modeT = RETURN_DARKEN_DUR;
+        camera.position.copy(savedCamPos);
+        controls.target.copy(savedCamTarget);
+        camera.quaternion.copy(savedCamQuat);
+        tree.star.visible = true;
+        leo.setReveal(0);
+        leo.group.visible = false;
+        comet.group.visible = false;
+        journeyFade = 1;
+        return;
+      }
+      const k = clamp01((modeT - RETURN_DARKEN_DUR) / RETURN_REVEAL_DUR);
+      journeyFade = 1 - smootherstep(k);
       if (k >= 1) finishReturn();
     }
   };
 
   // ---- Cabin transition: dive into the little house, then live inside ----
   const startCabinEntry = () => {
-    if (mode !== "idle" || cabinPhase !== "none" || starLaunchTimer > 0) return;
+    if (mode !== "idle" || cabinPhase !== "none") return;
     if (!cabin) cabin = createCabinScene();
     cabin.resize(res.iw / res.ih);
 
@@ -752,7 +846,7 @@ export function createChristmasScene(
   // ---- Snow-globe transition: a cinematic dive into the little dome ----
   const startGlobeEntry = () => {
     if (mode !== "idle" || cabinPhase !== "none" || globePhase !== "none") return;
-    if (!snowGlobeHit || starLaunchTimer > 0) return;
+    if (!snowGlobeHit) return;
     if (!globe) globe = createGlobeScene();
     globe.resize(res.iw / res.ih);
 
@@ -869,7 +963,6 @@ export function createChristmasScene(
   // ---- Sky view: looking through the yard telescope opens the full-sky show ----
   const startSkyEntry = () => {
     if (mode !== "idle" || cabinPhase !== "none" || globePhase !== "none" || skyPhase !== "none") return;
-    if (starLaunchTimer > 0) return;
     if (!skyShow) {
       skyShow = createSkyShowScene(shared, {
         onSignReveal: options.onSignReveal,
@@ -895,6 +988,8 @@ export function createChristmasScene(
     skyPinchDist = 0;
     skyShow.setPointer(0, 0, false);
     lastSkyZoomSent = skyZoomFromFov(SKY_BASE_FOV);
+    lastZoomSfx = lastSkyZoomSent;
+    lastZoomTickMs = performance.now();
     options.onSkyZoom?.(lastSkyZoomSent);
 
     controls.enabled = false;
@@ -904,7 +999,7 @@ export function createChristmasScene(
     skyFade = 0;
     skyInsideNotified = false;
     canvas.style.cursor = "default";
-    playSfx("firework");
+    playSfx("skyEnter");
     options.onScenarioChange?.(true);
   };
 
@@ -917,6 +1012,7 @@ export function createChristmasScene(
     if (skyPhase !== "inside") return;
     const angles = skyShow?.getPlanetLookAngles(id);
     if (!angles) return;
+    playSfx("planet");
     skyYawTarget = THREE.MathUtils.clamp(
       angles.yaw,
       SKY_BASE_YAW - SKY_YAW_LIMIT,
@@ -931,7 +1027,9 @@ export function createChristmasScene(
 
   const startSupernova = () => {
     if (skyPhase !== "inside" || !skyShow) return false;
-    return skyShow.startSupernova(skyYaw, skyPitch);
+    const started = skyShow.startSupernova(skyYaw, skyPitch);
+    if (started) playSfx("supernova");
+    return started;
   };
 
   const startSkyExit = () => {
@@ -947,7 +1045,7 @@ export function createChristmasScene(
       options.onSkyChange?.(false);
     }
     canvas.style.cursor = "default";
-    playSfx("ui");
+    playSfx("skyExit");
   };
 
   const tickSky = (dt: number, elapsed: number) => {
@@ -965,6 +1063,12 @@ export function createChristmasScene(
       if (Math.abs(zoomNow - lastSkyZoomSent) > 0.004) {
         lastSkyZoomSent = zoomNow;
         options.onSkyZoom?.(zoomNow);
+      }
+      const nowMs = performance.now();
+      if (Math.abs(zoomNow - lastZoomSfx) > 0.035 && nowMs - lastZoomTickMs > 90) {
+        lastZoomSfx = zoomNow;
+        lastZoomTickMs = nowMs;
+        playSfx("zoom");
       }
     }
 
@@ -1068,6 +1172,11 @@ export function createChristmasScene(
     downX = e.clientX;
     downY = e.clientY;
     downTime = performance.now();
+    // First gesture: wake the scene ambience under the current scenario.
+    if (!ambienceOn) {
+      ambienceOn = true;
+      beginAmbience("yard");
+    }
     // A selection left behind by an overlay would turn this drag into a
     // text-selection gesture and steal the orbit.
     const selection = window.getSelection();
@@ -1192,14 +1301,14 @@ export function createChristmasScene(
   };
 
   const handleStarClick = () => {
-    if (mode !== "idle" || starLaunchTimer > 0) return;
+    if (mode !== "idle") return;
     const clickIndex = starClicks + 1;
     starClicks = clickIndex;
     starKick = 1;
     starCharge.burst(clickIndex);
     if (clickIndex >= STAR_CLICKS_TO_LAUNCH) {
       playSfx("starBurst");
-      starLaunchTimer = STAR_LAUNCH_DELAY;
+      startJourney();
     } else {
       playSfx("star", { step: clickIndex - 1 });
     }
@@ -1283,7 +1392,7 @@ export function createChristmasScene(
       }
       canvas.style.cursor = hoverStar ? "pointer" : "default";
     } else if (mode === "idle") {
-      const overStar = starLaunchTimer <= 0 && isNearTreeStar(e.clientX, e.clientY);
+      const overStar = isNearTreeStar(e.clientX, e.clientY);
       const overCabin = !overStar && isNearCabin(e.clientX, e.clientY);
       const overGlobe =
         !overStar && !overCabin && isNearSnowGlobe(e.clientX, e.clientY);
@@ -1354,7 +1463,14 @@ export function createChristmasScene(
           if (skyShow?.tapSignAt(ndc.x, ndc.y)) return;
           const picked = skyShow?.pick(ndc.x, ndc.y) ?? null;
           if (picked) {
-            if (picked.kind === "wish") canvas.style.cursor = "grab";
+            if (picked.kind === "wish") {
+              canvas.style.cursor = "grab";
+              playSfx("wish");
+            } else if (picked.kind === "planet") {
+              playSfx("planet");
+            } else {
+              playSfx("myth");
+            }
             options.onSkyPick?.(picked);
           }
         }
@@ -1399,7 +1515,6 @@ export function createChristmasScene(
       return;
     }
     if (mode !== "idle") return;
-    if (starLaunchTimer > 0) return;
 
     const rect = canvas.getBoundingClientRect();
     toNdc(e.clientX, e.clientY, rect);
@@ -1515,19 +1630,26 @@ export function createChristmasScene(
     elapsed += dt;
     shared.uTime.value = elapsed;
 
-    // Fifth star tap: tiny click flash, then launch the flight to Leo.
-    if (starLaunchTimer > 0) {
-      starLaunchTimer -= dt;
-      if (starLaunchTimer <= 0) {
-        starLaunchTimer = 0;
-        startJourney();
-      }
-    }
-
     tickJourney(dt, elapsed);
     tickCabin(dt);
     tickGlobe(dt);
     tickSky(dt, elapsed);
+
+    if (ambienceOn) {
+      let bed: AmbienceMode = "yard";
+      if (cabinPhase === "enter" || cabinPhase === "reveal" || cabinPhase === "inside") {
+        bed = "cabin";
+      } else if (globePhase === "enter" || globePhase === "reveal" || globePhase === "inside") {
+        bed = "globe";
+      } else if (skyPhase === "enter" || skyPhase === "reveal" || skyPhase === "inside") {
+        bed = "sky";
+      } else if (mode === "ascend" || mode === "flyby" || mode === "leo") {
+        bed = "leo";
+      } else if (mode === "returnFade" && !returnSwapped) {
+        bed = "leo";
+      }
+      setAmbience(bed);
+    }
 
     if (controls.enabled) controls.update();
     // Capture the clean pose AFTER orbit/zoom input so wheel zoom survives.
@@ -1551,7 +1673,7 @@ export function createChristmasScene(
     const clampedPulse = Math.max(0, Math.min(1, rawPulse));
     zoomPulse += (clampedPulse - zoomPulse) * (1 - Math.exp(-dt * 24));
     const zoomDist =
-      mode === "ascend" || mode === "returnFlight"
+      mode === "ascend" || mode === "returnFade"
         ? 21
         : camera.position.distanceTo(controls.target);
     const dolly = zoomPulse * zoomDist * 0.055 * zoomBlend;
@@ -1624,6 +1746,22 @@ export function createChristmasScene(
       skyShow?.setMoonScale(moonNow);
       moonSphere.radius = sky.moon.radius * moonNow * 1.1;
     }
+
+    const renderingCabin =
+      cabinPhase === "reveal" || cabinPhase === "inside" || cabinPhase === "exit";
+    const renderingGlobe =
+      globePhase === "reveal" || globePhase === "inside" || globePhase === "exit";
+    const renderingSky =
+      skyPhase === "reveal" || skyPhase === "inside" || skyPhase === "exit";
+    // The little moon stickers only read once the moon is large enough;
+    // skip their GIF decode/animation work until then (and while the main
+    // scene is not the one on screen).
+    sky.moonGifs.update(
+      dt,
+      camera,
+      !renderingCabin && !renderingGlobe && !renderingSky && moonNow > 1.15,
+    );
+
     // Gentle breathing of the local lights (the star light brightens with charge)
     for (let i = 0; i < LIGHT_COUNT; i++) {
       const wave = 0.76 + 0.3 * Math.sin(elapsed * lightSpeed[i] + lightPhase[i]);
@@ -1635,20 +1773,13 @@ export function createChristmasScene(
     const starBreath = 0.78 + 0.42 * (0.5 + 0.5 * Math.sin(elapsed * 1.6));
     tree.starEmissive.value = starBreath * (1 + 0.24 * starClicks + 1.2 * starKick);
 
-    const renderingCabin =
-      cabinPhase === "reveal" || cabinPhase === "inside" || cabinPhase === "exit";
-    const renderingGlobe =
-      globePhase === "reveal" || globePhase === "inside" || globePhase === "exit";
-    const renderingSky =
-      skyPhase === "reveal" || skyPhase === "inside" || skyPhase === "exit";
-
-    if (!renderingCabin && !renderingGlobe && !renderingSky) {
-      sky.moonGifs.update(dt, camera);
-    }
-
     // Yard fireworks belong to the tree scene only: hide and clear them the
     // moment the player leaves (Leo flight, cabin, snow globe or sky show).
-    const mainFireworksLive = mode === "idle" && skyPhase === "none";
+    const mainFireworksLive =
+      mode === "idle" &&
+      cabinPhase === "none" &&
+      globePhase === "none" &&
+      skyPhase === "none";
     if (mainFireworksLive) {
       if (!fireworks.group.visible) fireworks.group.visible = true;
     } else if (fireworks.group.visible) {
@@ -1681,9 +1812,8 @@ export function createChristmasScene(
       }
       santa.update(elapsed, dt);
       if (fireworks.group.visible) fireworks.update(elapsed, camera);
-      sky.shootingStars.update(dt, camera);
       starCharge.update(elapsed);
-      if (leo.group.visible) leo.update(elapsed, dt, camera);
+      leo.update(elapsed, dt, camera);
     }
 
     // Edge fog only while the radio track is on (smooth fade in/out).
@@ -1702,7 +1832,7 @@ export function createChristmasScene(
     } else {
       // During the globe's dive-in and zoom-out the main scene fades to black,
       // so it borrows the globe fade for those frames.
-      const sceneFade = Math.max(cabinFade, globeFade, skyFade);
+      const sceneFade = Math.max(cabinFade, globeFade, skyFade, journeyFade);
       post.render(scene, camera, elapsed, fogBlend, radioOn ? zoomPulse : 0, sceneFade);
     }
 
@@ -1715,6 +1845,10 @@ export function createChristmasScene(
 
   const dispose = () => {
     disposed = true;
+    if (ambienceOn) {
+      ambienceOn = false;
+      stopAmbience();
+    }
     cancelAnimationFrame(raf);
     window.clearTimeout(resizeTimer);
     window.removeEventListener("resize", onResize);

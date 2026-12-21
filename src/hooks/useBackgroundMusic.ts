@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
 
-const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
 const TRACKS = [
-  assetUrl("music/its-snowtime.mp3"),
-  assetUrl("music/christmas-festive-fun-loop.mp3"),
+  `${import.meta.env.BASE_URL}music/its-snowtime.mp3`,
+  `${import.meta.env.BASE_URL}music/christmas-festive-fun-loop.mp3`,
 ];
-const RADIO_TRACK = assetUrl("music/jingle-bell-brazzilian.mp3");
+const RADIO_TRACK = `${import.meta.env.BASE_URL}music/jingle-bell-brazzilian.mp3`;
 
 /** Very low master volume: cozy background presence only. */
 const MASTER_VOLUME = 0.09;
@@ -19,8 +18,8 @@ const FADE_RATE = 1 / 3.8;
 const RADIO_FADE_RATE = 1 / 1.1;
 const TICK_MS = 50;
 
-const SANTA_BELLS_TRACK = assetUrl("music/sleigh-bells.mp3");
-const SANTA_HOHO_TRACK = assetUrl("music/ho-ho-ho.mp3");
+const SANTA_BELLS_TRACK = `${import.meta.env.BASE_URL}music/sleigh-bells.mp3`;
+const SANTA_HOHO_TRACK = `${import.meta.env.BASE_URL}music/ho-ho-ho.mp3`;
 const SANTA_BELLS_VOLUME = 0.24;
 const SANTA_HOHO_VOLUME = 0.6;
 /** Fade window at each end of the bells loop so the seam never clicks. */
@@ -52,31 +51,26 @@ export function useBackgroundMusic() {
       return { el, vol: 0, target: 0 };
     });
 
+    // Secondary tracks are only fetched when their interaction happens, so
+    // phone startup pays for the ambient loop alone.
     const radioEl = new Audio(RADIO_TRACK);
-    radioEl.preload = "auto";
+    radioEl.preload = "none";
     radioEl.loop = true;
     radioEl.volume = 0;
-    radioEl.load();
 
     const bellsEl = new Audio(SANTA_BELLS_TRACK);
-    bellsEl.preload = "auto";
+    bellsEl.preload = "none";
     bellsEl.loop = true;
     bellsEl.volume = 0;
-    bellsEl.load();
 
     const hoHoEl = new Audio(SANTA_HOHO_TRACK);
-    hoHoEl.preload = "auto";
+    hoHoEl.preload = "none";
     hoHoEl.loop = false;
     hoHoEl.volume = 0;
-    hoHoEl.load();
 
     let radioOn = false;
     let radioVol = 0;
     let radioTarget = 0;
-    let pageHidden = false;
-    let resumeMusicOnForeground = false;
-    let resumeOnGesture = false;
-    let resumeAttemptPending = false;
     let santaPassing = false;
     let bellsVol = 0;
     let bellsTarget = 0;
@@ -118,7 +112,12 @@ export function useBackgroundMusic() {
 
     const pulseFrame = () => {
       rafPulse = 0;
-      if (disposed || !radioOn || pageHidden || document.visibilityState === "hidden") return;
+      if (disposed || !radioOn) {
+        smoothPulse = 0;
+        pulseRef.current = 0;
+        return;
+      }
+      rafPulse = requestAnimationFrame(pulseFrame);
       let beat = 0;
       if (analyser && freqData) {
         analyser.getByteFrequencyData(
@@ -138,24 +137,6 @@ export function useBackgroundMusic() {
       if (beat > smoothPulse) smoothPulse += (beat - smoothPulse) * 0.65;
       else smoothPulse += (beat - smoothPulse) * 0.14;
       pulseRef.current = smoothPulse;
-      rafPulse = requestAnimationFrame(pulseFrame);
-    };
-    const startPulseLoop = () => {
-      if (
-        !disposed &&
-        radioOn &&
-        !pageHidden &&
-        document.visibilityState !== "hidden" &&
-        !rafPulse
-      ) {
-        rafPulse = requestAnimationFrame(pulseFrame);
-      }
-    };
-    const stopPulseLoop = () => {
-      if (rafPulse) cancelAnimationFrame(rafPulse);
-      rafPulse = 0;
-      smoothPulse = 0;
-      pulseRef.current = 0;
     };
 
     const smoothSeam = (x: number) => {
@@ -192,17 +173,23 @@ export function useBackgroundMusic() {
       if (disposed || passing === santaPassing) return;
       santaPassing = passing;
       if (passing) {
+        if (bellsEl.preload === "none") {
+          bellsEl.preload = "auto";
+          bellsEl.load();
+        }
         bellsVol = 0;
         bellsTarget = 1;
         bellsEl.currentTime = 0;
         bellsEl.volume = 0;
-        if (!pageHidden && document.visibilityState !== "hidden") {
-          bellsEl.play().catch(() => {});
-        }
+        bellsEl.play().catch(() => {});
         applyVolumes();
         window.clearTimeout(hoHoTimeout);
         hoHoTimeout = window.setTimeout(() => {
-          if (disposed || !santaPassing || pageHidden || document.visibilityState === "hidden") return;
+          if (disposed || !santaPassing) return;
+          if (hoHoEl.preload === "none") {
+            hoHoEl.preload = "auto";
+            hoHoEl.load();
+          }
           hoHoEl.currentTime = 0;
           hoHoEl.volume = SANTA_HOHO_VOLUME;
           hoHoEl.play().catch(() => {});
@@ -220,70 +207,8 @@ export function useBackgroundMusic() {
     let started = false;
     let disposed = false;
 
-    const currentMusic = () => (radioOn ? radioEl : tracks[active].el);
-    const pauseForBackground = () => {
-      if (pageHidden) return;
-      pageHidden = true;
-      resumeMusicOnForeground = started || radioOn || !currentMusic().paused;
-      for (const tr of tracks) tr.el.pause();
-      radioEl.pause();
-      bellsEl.pause();
-      hoHoEl.pause();
-      stopPulseLoop();
-    };
-    const resumeCurrentMusic = () => {
-      if (
-        disposed ||
-        pageHidden ||
-        document.visibilityState === "hidden" ||
-        resumeAttemptPending
-      ) {
-        return;
-      }
-      const current = currentMusic();
-      if (radioOn) ensureAnalyser();
-      resumeAttemptPending = true;
-      current
-        .play()
-        .then(() => {
-          resumeAttemptPending = false;
-          resumeOnGesture = false;
-          if (!radioOn && !started) {
-            started = true;
-            tracks[active].target = 1;
-          }
-          if (radioOn) startPulseLoop();
-        })
-        .catch((error: unknown) => {
-          resumeAttemptPending = false;
-          if (disposed) return;
-          resumeOnGesture = true;
-          if (
-            error instanceof DOMException &&
-            (error.name === "NotAllowedError" || error.name === "AbortError")
-          ) {
-            return;
-          }
-          console.warn("Não foi possível retomar a música:", error);
-        });
-    };
-    const resumeFromBackground = () => {
-      if (!pageHidden || document.visibilityState === "hidden") return;
-      pageHidden = false;
-      if (!resumeMusicOnForeground) return;
-      resumeMusicOnForeground = false;
-      resumeCurrentMusic();
-    };
-
     const startCrossfade = () => {
-      if (
-        fadingOut !== -1 ||
-        radioOn ||
-        pageHidden ||
-        document.visibilityState === "hidden"
-      ) {
-        return;
-      }
+      if (fadingOut !== -1 || radioOn) return;
       const cur = active;
       const nxt = 1 - cur;
       const incoming = tracks[nxt];
@@ -319,18 +244,7 @@ export function useBackgroundMusic() {
     });
 
     const begin = () => {
-      if (disposed || pageHidden || document.visibilityState === "hidden") return;
-      if (resumeOnGesture) {
-        resumeCurrentMusic();
-        return;
-      }
-      if (started) {
-        return;
-      }
-      if (radioOn) {
-        resumeCurrentMusic();
-        return;
-      }
+      if (started || disposed) return;
       const tr = tracks[active];
       tr.el
         .play()
@@ -357,31 +271,29 @@ export function useBackgroundMusic() {
         // Ambient loop fades out smoothly; radio takes over.
         for (const tr of tracks) tr.target = 0;
         ensureAnalyser();
-        startPulseLoop();
+        if (radioEl.preload === "none") {
+          radioEl.preload = "auto";
+          radioEl.load();
+        }
+        if (!rafPulse) rafPulse = requestAnimationFrame(pulseFrame);
         radioEl.currentTime = 0;
         radioVol = 0;
         radioEl.volume = 0;
-        if (!pageHidden && document.visibilityState !== "hidden") {
-          radioEl.play().catch(() => {
-            if (!radioOn || disposed) return;
-            // Could not start radio: restore ambient loop instead of silence.
-            radioOn = false;
-            stopPulseLoop();
-            radioTarget = 0;
-            radioVol = 0;
-            radioEl.volume = 0;
-            if (started) {
-              tracks[active].target = 1;
-              tracks[active].el.play().catch(() => {});
-            }
-          });
-        } else {
-          resumeMusicOnForeground = true;
-        }
+        radioEl.play().catch(() => {
+          if (!radioOn || disposed) return;
+          // Could not start radio: restore ambient loop instead of silence.
+          radioOn = false;
+          radioTarget = 0;
+          radioVol = 0;
+          radioEl.volume = 0;
+          if (started) {
+            tracks[active].target = 1;
+            tracks[active].el.play().catch(() => {});
+          }
+        });
         radioTarget = 1;
       } else {
         // Radio fades out; ambient loop fades back in.
-        stopPulseLoop();
         radioTarget = 0;
         if (!started) {
           begin();
@@ -407,39 +319,6 @@ export function useBackgroundMusic() {
     for (const evt of gestureEvents) {
       window.addEventListener(evt, begin, { passive: true });
     }
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        pauseForBackground();
-      } else if (pageHidden) {
-        const shouldResume = resumeMusicOnForeground;
-        resumeFromBackground();
-        if (!shouldResume && !started && !radioOn) begin();
-      } else {
-        if (!started) {
-          if (radioOn) resumeCurrentMusic();
-          else begin();
-        } else if (currentMusic().paused) {
-          resumeCurrentMusic();
-        }
-      }
-    };
-    const onPageHide = () => pauseForBackground();
-    const onPageShow = () => {
-      if (pageHidden) {
-        const shouldResume = resumeMusicOnForeground;
-        resumeFromBackground();
-        if (!shouldResume && !started && !radioOn) begin();
-      } else if (!started) {
-        if (radioOn) resumeCurrentMusic();
-        else begin();
-      } else if (currentMusic().paused) {
-        resumeCurrentMusic();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("pagehide", onPageHide);
-    window.addEventListener("pageshow", onPageShow);
 
     const timer = window.setInterval(() => {
       if (disposed) return;
@@ -499,13 +378,7 @@ export function useBackgroundMusic() {
       }
 
       // Safety net: if a track ended without timeupdate scheduling the fade.
-      if (
-        started &&
-        !radioOn &&
-        fadingOut === -1 &&
-        !pageHidden &&
-        document.visibilityState !== "hidden"
-      ) {
+      if (started && !radioOn && fadingOut === -1) {
         const el = tracks[active].el;
         if (el.ended) {
           el.currentTime = 0;
@@ -519,7 +392,7 @@ export function useBackgroundMusic() {
       pulseRef.current = 0;
       setterRef.current = () => {};
       santaSetterRef.current = () => {};
-      if (rafPulse) cancelAnimationFrame(rafPulse);
+      cancelAnimationFrame(rafPulse);
       window.clearInterval(timer);
       window.clearTimeout(hoHoTimeout);
       if (audioCtx) {
@@ -529,9 +402,6 @@ export function useBackgroundMusic() {
       for (const evt of gestureEvents) {
         window.removeEventListener(evt, begin);
       }
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("pagehide", onPageHide);
-      window.removeEventListener("pageshow", onPageShow);
       tracks.forEach((tr, i) => {
         tr.el.removeEventListener("timeupdate", onTimeUpdate(i));
         tr.el.removeEventListener("ended", onEnded(i));

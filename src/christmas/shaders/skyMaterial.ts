@@ -69,13 +69,15 @@ void main() {
   float n = fbm(np + vec2(uTime * 0.006, uTime * 0.003));
   col += vec3(0.10, 0.055, 0.17) * smoothstep(0.44, 0.95, n) * (0.35 + 0.65 * (1.0 - h));
 
-  // Aurora ribbons near the horizon
+  // Aurora ribbons near the horizon. Use whole-number azimuth harmonics so
+  // every sine wraps identically across atan's -PI/+PI branch cut (otherwise
+  // a hard vertical seam appears where the dome's start meets its end).
   float ang = atan(d.z, d.x);
-  float ribbon = sin(ang * 2.4 + uTime * 0.05) * 0.5 + 0.5;
-  ribbon *= 0.55 + 0.45 * sin(ang * 7.3 - uTime * 0.09);
+  float ribbon = sin(ang * 2.0 + uTime * 0.05) * 0.5 + 0.5;
+  ribbon *= 0.55 + 0.45 * sin(ang * 7.0 - uTime * 0.09);
   float bandMask = smoothstep(0.05, 0.2, h) * (1.0 - smoothstep(0.3, 0.66, h));
   vec3 auroraCol = mix(vec3(0.1, 0.55, 0.42), vec3(0.22, 0.42, 0.78), ribbon);
-  auroraCol = mix(auroraCol, vec3(0.6, 0.22, 0.62), smoothstep(0.35, 0.95, sin(ang * 3.7 - uTime * 0.07) * 0.5 + 0.5));
+  auroraCol = mix(auroraCol, vec3(0.6, 0.22, 0.62), smoothstep(0.35, 0.95, sin(ang * 4.0 - uTime * 0.07) * 0.5 + 0.5));
   col += auroraCol * ribbon * bandMask * 0.5;
 
   col *= uBrightness;

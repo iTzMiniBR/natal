@@ -19,6 +19,7 @@ import {
   type PlanetId,
 } from "@/christmas/planets";
 import { useBackgroundMusic } from "@/hooks/useBackgroundMusic";
+import { playSfx } from "@/christmas/sfx";
 
 /**
  * Fullscreen pixel-art Christmas diorama. The canvas is the entire page and
@@ -294,7 +295,10 @@ const ChristmasScene = () => {
       <SkyOverlay
         open={skyInside}
         onReturn={exitSky}
-        onOpenPlanets={() => setPlanetsOpen(true)}
+        onOpenPlanets={() => {
+          playSfx("open");
+          setPlanetsOpen(true);
+        }}
         zoom={skyZoom}
         onZoomChange={handleSkyZoomChange}
         showSupernova={skyInside && discoveredPlanets.length === PLANETS.length}
@@ -309,7 +313,10 @@ const ChristmasScene = () => {
       />
       <button
         type="button"
-        onClick={() => setSecretsOpen(true)}
+        onClick={() => {
+          playSfx("open");
+          setSecretsOpen(true);
+        }}
         aria-label={`Segredos descobertos: ${foundCount} de ${SECRETS.length}`}
         aria-hidden={scenarioActive}
         tabIndex={scenarioActive ? -1 : undefined}

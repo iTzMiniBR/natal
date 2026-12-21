@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { COLORS } from "../palette";
 import { colorize, finishGeometry } from "../utils";
 import { createDioramaMaterial } from "../shaders/dioramaMaterial";
@@ -237,8 +236,8 @@ export function createOlaf(
   let popAt = -99;
   let arriveAt = -99;
 
-  new GLTFLoader()
-    .loadAsync(url)
+  import("three/examples/jsm/loaders/GLTFLoader.js")
+    .then(({ GLTFLoader }) => new GLTFLoader().loadAsync(url))
     .then((gltf) => {
       const model = gltf.scene;
 

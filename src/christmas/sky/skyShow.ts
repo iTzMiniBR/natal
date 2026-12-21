@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { COLORS } from "../palette";
 import type { SharedUniforms } from "../shaders/common";
 import { createSky } from "../scene/sky";
+import { createShootingStars } from "../scene/shootingStars";
 import { createFireworks } from "../scene/fireworks";
 import { getTelescopePlacement } from "../scene/forest";
 import { clamp01 } from "../utils";
@@ -78,6 +79,10 @@ export function createSkyShowScene(
   const sky = createSky(shared);
   scene.add(sky.group);
 
+  // Shooting stars belong only to the telescope view.
+  const shootingStars = createShootingStars(shared);
+  scene.add(shootingStars.group);
+
   const telescopeYard = createWinterLake(shared);
   scene.add(telescopeYard);
 
@@ -94,12 +99,14 @@ export function createSkyShowScene(
 
   const fireworks = createFireworks(shared, {
     band: { radius: 105, altitude: [19, 30], arc: 0.8 },
-    autoEvery: [5.2, 8.4],
+    autoEvery: [4.8, 7.8],
     volley: [1, 2],
-    size: 1.0,
-    sparkSize: 1.5,
+    // The open sky is much wider than the yard, so its shells get bolder
+    // radii and bigger pixel sparks while keeping crisp, unstacked hues.
+    size: 1.42,
+    sparkSize: 2.25,
     firstAuto: 0.9,
-    maxActive: 24,
+    maxActive: 18,
     additive: false,
   });
   scene.add(fireworks.group);
@@ -124,6 +131,7 @@ export function createSkyShowScene(
   let pointerWasActive = false;
   let signRevealedNotified = false;
   let supernovaNotified = false;
+  let moonScale = 1;
 
   const signRaycaster = new THREE.Raycaster();
   const signNdc = new THREE.Vector2();
@@ -151,6 +159,7 @@ export function createSkyShowScene(
     if (!isOverSign(ndcX, ndcY)) return false;
     if (sign.reveal(shared.uTime.value)) {
       // The celebratory volley follows the falling six and the rising seven.
+      playSfx("myth");
     } else if (sign.isRevealed()) {
       launchSignFireworks();
     }
@@ -162,17 +171,6 @@ export function createSkyShowScene(
   const tmpC = new THREE.Vector3();
 
   const updateAurora = (dt: number) => {
-    if (!pointerActive) {
-      for (let i = 0; i < sky.aurora.layers.length; i++) {
-        const state = auroraStates[i];
-        state.touch += (0 - state.touch) * (1 - Math.exp(-dt * 2.4));
-        sky.aurora.setLayer(i, state.hue, clamp01(state.touch));
-      }
-      pointerWasActive = false;
-      prevPointerX = pointerX;
-      return;
-    }
-
     const moveX = pointerActive && pointerWasActive ? pointerX - prevPointerX : 0;
     for (let i = 0; i < sky.aurora.layers.length; i++) {
       const layer = sky.aurora.layers[i];
@@ -222,10 +220,12 @@ export function createSkyShowScene(
     sky.setFade(skyFade);
     constellations.setFade(skyFade);
     planets.group.visible = !skyDark;
-    sky.shootingStars.group.visible = !skyDark;
+    shootingStars.group.visible = !skyDark;
 
-    if (!skyDark) sky.shootingStars.update(dt, camera);
-    sky.moonGifs.update(dt, camera);
+    if (!skyDark) shootingStars.update(dt, camera);
+    // The moon stickers only become readable zoomed in or grown; defer their
+    // asset loading and frame animation until then.
+    sky.moonGifs.update(dt, camera, !skyDark && (camera.fov < 20 || moonScale > 1.15));
     updateAurora(dt);
     balloon.update(elapsed, dt);
     if (!skyDark) planets.update(elapsed, dt, camera);
@@ -247,7 +247,10 @@ export function createSkyShowScene(
     fireworks.launch(4, 1.0, 0.55);
   };
 
-  const setMoonScale = (scale: number) => sky.moon.setScale(scale);
+  const setMoonScale = (scale: number) => {
+    moonScale = scale;
+    sky.moon.setScale(scale);
+  };
   const setFov = (fov: number) => {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -262,7 +265,7 @@ export function createSkyShowScene(
     if (supernova.getSkyFade() < 0.55) return null;
     camera.updateMatrixWorld();
     if (isOverSign(ndcX, ndcY)) return "sign";
-    if (sky.shootingStars.near(ndcX, ndcY, camera)) return "wish";
+    if (shootingStars.near(ndcX, ndcY, camera)) return "wish";
     if (planets.near(ndcX, ndcY, camera)) return "planet";
     if (constellations.near(ndcX, ndcY, camera)) return "myth";
     return null;
@@ -270,7 +273,7 @@ export function createSkyShowScene(
   const pick = (ndcX: number, ndcY: number): SkyPick | null => {
     if (supernova.getSkyFade() < 0.55) return null;
     camera.updateMatrixWorld();
-    if (sky.shootingStars.catchAt(ndcX, ndcY, camera)) return { kind: "wish" };
+    if (shootingStars.catchAt(ndcX, ndcY, camera)) return { kind: "wish" };
     const planet = planets.pickAt(ndcX, ndcY, camera);
     if (planet) return { kind: "planet", id: planet };
     if (constellations.pickAt(ndcX, ndcY, camera)) return { kind: "myth" };
@@ -322,7 +325,7 @@ export function createSkyShowScene(
     sky.setFade(1);
     constellations.setFade(1);
     planets.group.visible = true;
-    sky.shootingStars.group.visible = true;
+    shootingStars.group.visible = true;
     if (supernovaNotified) {
       supernovaNotified = false;
       options.onSupernovaChange?.(false);

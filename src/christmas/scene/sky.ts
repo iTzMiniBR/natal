@@ -6,7 +6,6 @@ import { createStarMaterial } from "../shaders/particleMaterial";
 import { makeRng } from "../utils";
 import type { SharedUniforms } from "../shaders/common";
 import { createSplatMesh, type SplatSpec } from "./splats";
-import { createShootingStars, type ShootingStarsHandle } from "./shootingStars";
 import { createMoonGifs, type MoonGifsHandle } from "./moonGifs";
 
 const SKY_RADIUS = 300;
@@ -150,7 +149,6 @@ export type AuroraHandle = {
 export type SkyResult = {
   group: THREE.Group;
   moon: MoonHandle;
-  shootingStars: ShootingStarsHandle;
   moonGifs: MoonGifsHandle;
   aurora: AuroraHandle;
   /** Fades the stars, aurora and sky glow for the supernova blackout. */
@@ -174,7 +172,7 @@ export function createSky(shared: SharedUniforms): SkyResult {
   group.add(dome);
 
   // ---- Stars ----
-  const starCount = 780;
+  const starCount = 560;
   const starPositions = new Float32Array(starCount * 3);
   const starColors: string[] = [];
   const aSize = new Float32Array(starCount);
@@ -196,7 +194,7 @@ export function createSky(shared: SharedUniforms): SkyResult {
 
   for (let i = 0; i < starCount; i++) {
     const theta = rng.range(0, Math.PI * 2);
-    const y = 0.03 + Math.pow(rng.next(), 0.75) * 0.97;
+    const y = 0.12 + Math.pow(rng.next(), 0.82) * 0.88;
     const rxz = Math.sqrt(Math.max(0, 1 - y * y));
     const r = STAR_RADIUS * rng.range(0.96, 1.0);
     starPositions[i * 3] = Math.cos(theta) * rxz * r;
@@ -297,10 +295,6 @@ export function createSky(shared: SharedUniforms): SkyResult {
     },
   };
 
-  // ---- Shooting stars, aimed at whatever the camera is looking at ----
-  const shootingStars = createShootingStars(shared);
-  group.add(shootingStars.group);
-
   const setFade = (fade: number) => {
     const k = Math.max(0, Math.min(1, fade));
     starFade.value = k;
@@ -308,7 +302,7 @@ export function createSky(shared: SharedUniforms): SkyResult {
     domeBrightness.value = 0.22 + 0.78 * k;
   };
 
-  return { group, moon: moonHandle, shootingStars, moonGifs, aurora, setFade };
+  return { group, moon: moonHandle, moonGifs, aurora, setFade };
 }
 
 /** Direction of the visible moon disc. */

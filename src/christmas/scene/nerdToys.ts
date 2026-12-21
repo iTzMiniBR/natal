@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { USDLoader } from "three/examples/jsm/loaders/USDLoader.js";
 import { COLORS } from "../palette";
 import { colorize, finishGeometry, terrainHeight } from "../utils";
 import { createDioramaMaterial } from "../shaders/dioramaMaterial";
@@ -67,8 +66,10 @@ function buildStandIn(shared: SharedUniforms): THREE.Mesh {
   return new THREE.Mesh(finishGeometry(parts), createDioramaMaterial(shared));
 }
 
-function buildTemplate(url: string): Promise<THREE.Group> {
-  return new USDLoader().loadAsync(url).then((loaded) => {
+async function buildTemplate(url: string): Promise<THREE.Group> {
+  const { USDLoader } = await import("three/examples/jsm/loaders/USDLoader.js");
+  const loaded = await new USDLoader().loadAsync(url);
+  {
     const scene = loaded;
     scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
@@ -101,7 +102,7 @@ function buildTemplate(url: string): Promise<THREE.Group> {
     const centre = fitted.getCenter(new THREE.Vector3());
     root.position.set(-centre.x, -fitted.min.y, -centre.z);
     return root;
-  });
+  }
 }
 
 export type NerdToysResult = {
