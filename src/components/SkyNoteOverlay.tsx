@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Star } from "lucide-react";
 import { playSfx } from "@/christmas/sfx";
 
@@ -56,7 +56,10 @@ const Tape = ({ className }: { className?: string }) => (
 
 /** Paper note shown when a shooting star is caught. */
 const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
+  const backdropPointerDown = useRef(false);
+
   useEffect(() => {
+    backdropPointerDown.current = false;
     if (!kind) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -75,7 +78,22 @@ const SkyNoteOverlay = ({ kind, onClose }: SkyNoteOverlayProps) => {
       role="dialog"
       aria-modal="true"
       aria-label="Fiz um pedido"
-      onClick={() => {
+      onPointerDown={(event) => {
+        backdropPointerDown.current = event.target === event.currentTarget;
+      }}
+      onPointerCancel={() => {
+        backdropPointerDown.current = false;
+      }}
+      onPointerUp={(event) => {
+        if (event.target !== event.currentTarget) {
+          backdropPointerDown.current = false;
+        }
+      }}
+      onClick={(event) => {
+        const shouldClose =
+          backdropPointerDown.current && event.target === event.currentTarget;
+        backdropPointerDown.current = false;
+        if (!shouldClose) return;
         playSfx("letterClose");
         onClose();
       }}
