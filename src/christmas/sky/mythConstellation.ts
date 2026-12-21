@@ -69,9 +69,9 @@ const SHAPES: Shape[] = [
     name: "Pegasus",
     az: -20,
     el: 49,
-    scale: 0.52,
+    scale: 0.36,
     tint: "#e9ffff",
-    line: "#84e5e8",
+    line: "#f6f7ff",
     // Great Square with Pegasus's two neck branches and lower leg chain.
     points: [
       [-10.53, 7.92, 1.2], [0.09, 6.21, 1.2], [-0.45, -3.42, 1.15], [-12.87, -2.25, 1.0],
@@ -107,19 +107,18 @@ const SHAPES: Shape[] = [
     scale: 0.52,
     tint: "#fff0cc",
     line: "#f6f7ff",
-    // Head, shoulders, belt, legs, and raised club follow the reference chart.
+    // Double star, shoulders, belt, legs, and raised club follow the chart.
     points: [
-      [-1.44, 18.56, 1.0], [-9.36, 14.24, 1.6], [2.24, 12.4, 1.4], [-11.92, 17.52, 0.9],
-      [-3.76, -0.64, 1.6], [-2.08, 0.48, 1.0], [-0.8, 1.84, 1.65], [-0.08, -0.64, 1.25],
-      [-6.4, -13.84, 1.65], [7.12, -10.56, 1.75],
-      [16.72, 13.6, 0.9], [16.08, 11.2, 0.85], [16.48, 8.64, 0.8],
-      [15.68, 5.92, 0.8], [13.12, 5.04, 0.9],
+      [-8.8, 12.32, 1.0], [-6.96, 12.64, 0.9], [-8.32, 3.92, 1.6], [-3.92, 6.24, 1.0],
+      [-1.28, 3.44, 1.4], [4.56, 13.28, 0.9], [7.44, 6.8, 0.85], [8.72, 4.72, 1.0],
+      [8.72, 2.72, 0.8], [8, -0.88, 0.8], [-5.44, -5.04, 1.6], [-3.76, -3.92, 1.0],
+      [-2.24, -2.8, 1.65], [0.16, -4.72, 1.25], [-6.48, -11.84, 1.65], [2, -10.24, 1.75],
     ],
     edges: [
-      [3, 1], [1, 0], [0, 2], [1, 4], [2, 6],
-      [4, 5], [5, 6], [6, 7],
-      [4, 8], [7, 9], [8, 9],
-      [2, 10], [10, 11], [11, 12], [12, 13], [13, 14],
+      [0, 2], [1, 2], [2, 3], [3, 4], [4, 7],
+      [5, 6], [6, 7], [7, 8], [8, 9],
+      [2, 10], [4, 12], [10, 11], [11, 12], [12, 13],
+      [10, 14], [13, 15], [14, 15],
     ],
   },
 ];
@@ -156,7 +155,7 @@ type Constellation = {
   label: THREE.Mesh;
   labelTexture: THREE.CanvasTexture;
   labelAnchor: THREE.Vector3;
-  lineMaterial: THREE.LineBasicMaterial;
+  lineMaterial: THREE.LineDashedMaterial;
   labelTilt: number;
   show: number;
 };
@@ -235,16 +234,19 @@ export function createMythConstellations(shared: SharedUniforms): MythConstellat
     const lineGeometry = new THREE.BufferGeometry();
     lineGeometry.setAttribute("position", new THREE.Float32BufferAttribute(linePositions, 3));
     geometries.push(lineGeometry);
-    const lineMaterial = new THREE.LineBasicMaterial({
+    const lineMaterial = new THREE.LineDashedMaterial({
       color: shape.line,
+      dashSize: 0.4,
+      gapSize: 0.65,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.3,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: true,
       toneMapped: false,
     });
     const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
+    lines.computeLineDistances();
     lines.frustumCulled = false;
     lines.renderOrder = 1;
     group.add(lines);
@@ -331,7 +333,7 @@ export function createMythConstellations(shared: SharedUniforms): MythConstellat
       c.show += (target - c.show) * (1 - Math.exp(-dt * 10));
       if (target === 0 && c.show < 0.01) c.show = 0;
       if (target === 1 && c.show > 0.992) c.show = 1;
-      c.lineMaterial.opacity = (0.68 + c.show * 0.2) * fade;
+      c.lineMaterial.opacity = (0.28 + c.show * 0.1) * fade;
       (c.label.material as THREE.MeshBasicMaterial).opacity = c.show * fade;
       c.label.visible = c.show > 0.01;
       if (!c.label.visible) return;
