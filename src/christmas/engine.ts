@@ -1062,7 +1062,7 @@ export function createChristmasScene(
 
     if (skyPhase === "inside") {
       const zoomNow = skyZoomFromFov(skyFovTarget);
-      if (Math.abs(zoomNow - lastSkyZoomSent) > 0.004) {
+      if (Math.abs(zoomNow - lastSkyZoomSent) >= 0.01) {
         lastSkyZoomSent = zoomNow;
         options.onSkyZoom?.(zoomNow);
       }
@@ -1625,7 +1625,10 @@ export function createChristmasScene(
   const baseCamPos = new THREE.Vector3().copy(camera.position);
 
   const frame = () => {
-    if (disposed) return;
+    if (disposed || document.hidden) {
+      raf = 0;
+      return;
+    }
     raf = requestAnimationFrame(frame);
 
     const dt = Math.min(clock.getDelta(), 0.1);
@@ -1843,10 +1846,22 @@ export function createChristmasScene(
     camera.position.copy(baseCamPos);
     camera.quaternion.copy(baseCamQuat);
   };
-  frame();
+  const onVisibilityChange = () => {
+    if (document.hidden) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+      clock.stop();
+    } else if (!disposed && !raf) {
+      clock.start();
+      raf = requestAnimationFrame(frame);
+    }
+  };
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  if (!document.hidden) frame();
 
   const dispose = () => {
     disposed = true;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     if (ambienceOn) {
       ambienceOn = false;
       stopAmbience();

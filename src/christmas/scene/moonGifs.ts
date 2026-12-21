@@ -84,8 +84,10 @@ const ALL_PLACEMENTS = makeRandomPlacements(
   PLACEMENTS,
 );
 
+type GifFramePatch = Pick<GifFrame, "dims" | "delay" | "disposalType" | "patch">;
+
 type GifAsset = {
-  frames: GifFrame[];
+  frames: GifFramePatch[];
   width: number;
   height: number;
   starts: number[];
@@ -93,6 +95,76 @@ type GifAsset = {
 };
 
 const assetCache = new Map<string, Promise<GifAsset>>();
+type GifWireFrame = Omit<GifFramePatch, "patch"> & {
+  patchBuffer: ArrayBuffer;
+  patchByteOffset: number;
+  patchByteLength: number;
+};
+type GifDecodeResponse =
+  | { id: number; error: string }
+  | { id: number; width: number; height: number; frames: GifWireFrame[] };
+
+const pendingGifDecodes = new Map<
+  number,
+  { resolve: (asset: Pick<GifAsset, "frames" | "width" | "height">) => void; reject: (error: Error) => void }
+>();
+let gifDecoder: Worker | null = null;
+let nextGifDecodeId = 0;
+
+function getGifDecoder() {
+  if (gifDecoder) return gifDecoder;
+
+  const worker = new Worker(new URL("./gifDecoder.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  worker.onmessage = (event: MessageEvent<GifDecodeResponse>) => {
+    const request = pendingGifDecodes.get(event.data.id);
+    if (!request) return;
+    pendingGifDecodes.delete(event.data.id);
+
+    if ("error" in event.data) {
+      request.reject(new Error(event.data.error));
+      return;
+    }
+
+    request.resolve({
+      width: event.data.width,
+      height: event.data.height,
+      frames: event.data.frames.map((frame) => ({
+        dims: frame.dims,
+        delay: frame.delay,
+        disposalType: frame.disposalType,
+        patch: new Uint8ClampedArray(
+          frame.patchBuffer,
+          frame.patchByteOffset,
+          frame.patchByteLength,
+        ),
+      })),
+    });
+  };
+  worker.onerror = (event) => {
+    const error = new Error(event.message || "GIF decoder worker failed");
+    for (const request of pendingGifDecodes.values()) request.reject(error);
+    pendingGifDecodes.clear();
+    worker.terminate();
+    if (gifDecoder === worker) gifDecoder = null;
+  };
+  gifDecoder = worker;
+  return worker;
+}
+
+function decodeGif(buffer: ArrayBuffer): Promise<Pick<GifAsset, "frames" | "width" | "height">> {
+  const id = ++nextGifDecodeId;
+  return new Promise((resolve, reject) => {
+    pendingGifDecodes.set(id, { resolve, reject });
+    try {
+      getGifDecoder().postMessage({ id, buffer }, [buffer]);
+    } catch (error) {
+      pendingGifDecodes.delete(id);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
 
 function loadGifAsset(url: string): Promise<GifAsset> {
   const cached = assetCache.get(url);
@@ -102,10 +174,8 @@ function loadGifAsset(url: string): Promise<GifAsset> {
       if (!res.ok) throw new Error(`GIF ${url} failed with ${res.status}`);
       return res.arrayBuffer();
     })
-    .then(async (buffer) => {
-      const { parseGIF, decompressFrames } = await import("gifuct-js");
-      const gif = parseGIF(buffer) as { lsd: { width: number; height: number } };
-      const frames = decompressFrames(gif, true);
+    .then(decodeGif)
+    .then(({ frames, width, height }) => {
       if (!frames.length) throw new Error(`GIF ${url} has no frames`);
       const starts: number[] = [];
       let total = 0;
@@ -116,8 +186,8 @@ function loadGifAsset(url: string): Promise<GifAsset> {
       }
       return {
         frames,
-        width: gif.lsd.width,
-        height: gif.lsd.height,
+        width,
+        height,
         starts,
         duration: Math.max(20, total),
       };
@@ -165,13 +235,14 @@ type Player = {
   texture: THREE.CanvasTexture;
   frameIndex: number;
   elapsed: number;
-  prev: GifFrame | null;
+  timeSinceDraw: number;
+  prev: GifFramePatch | null;
   saved: ImageData | null;
   drawn: boolean;
 };
 
 /** Frame pixels only need to be copied once per GIF frame globally. */
-const patchImageCache = new WeakMap<GifFrame, ImageData>();
+const patchImageCache = new WeakMap<GifFramePatch, ImageData>();
 
 function drawFrame(player: Player) {
   const { asset, ctx, canvas } = player;
@@ -338,6 +409,7 @@ export function createMoonGifs(
             texture,
             frameIndex: 0,
             elapsed: 0,
+            timeSinceDraw: 0,
             prev: null,
             saved: null,
             drawn: false,
@@ -364,14 +436,20 @@ export function createMoonGifs(
         if (mesh.visible) mesh.lookAt(camera.position);
       }
       for (const player of players) {
-        player.elapsed = (player.elapsed + dt * 1000) % player.asset.duration;
+        const dtMs = dt * 1000;
+        player.elapsed = (player.elapsed + dtMs) % player.asset.duration;
+        player.timeSinceDraw += dtMs;
         let index = 0;
         for (let i = 0; i < player.asset.starts.length; i++) {
           if (player.elapsed >= player.asset.starts[i]) index = i;
           else break;
         }
-        if (index !== player.frameIndex || !player.drawn) {
+        if (
+          !player.drawn ||
+          (index !== player.frameIndex && player.timeSinceDraw >= 50)
+        ) {
           player.frameIndex = index;
+          player.timeSinceDraw = 0;
           drawFrame(player);
         }
       }

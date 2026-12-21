@@ -244,7 +244,7 @@ export function useBackgroundMusic() {
     });
 
     const begin = () => {
-      if (started || disposed) return;
+      if (started || disposed || document.hidden) return;
       const tr = tracks[active];
       tr.el
         .play()
@@ -313,7 +313,58 @@ export function useBackgroundMusic() {
     };
     setterRef.current = setRadio;
 
-    begin();
+    let pausedForVisibility: HTMLAudioElement[] = [];
+    const musicElements = [...tracks.map((track) => track.el), radioEl];
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        pausedForVisibility = musicElements.filter((element) => !element.paused);
+        pausedForVisibility.forEach((element) => element.pause());
+        if (rafPulse) {
+          cancelAnimationFrame(rafPulse);
+          rafPulse = 0;
+        }
+        pulseRef.current = 0;
+        if (audioCtx?.state === "running") {
+          audioCtx.suspend().catch((error) => {
+            console.warn("Could not suspend background audio while the page is hidden.", error);
+          });
+        }
+        return;
+      }
+
+      if (pausedForVisibility.length === 0) {
+        if (!started && !radioOn) begin();
+        return;
+      }
+
+      const resumeElements = pausedForVisibility;
+      pausedForVisibility = [];
+      const resumePlayback = () => {
+        if (disposed || document.hidden) return;
+        for (const element of resumeElements) {
+          const track = tracks.find((candidate) => candidate.el === element);
+          const shouldResume =
+            element === radioEl
+              ? radioOn
+              : Boolean(track && !radioOn && (track.vol > 0.0001 || track.target > 0.0001));
+          if (!shouldResume) continue;
+          element.play().catch((error) => {
+            console.warn("Could not resume background music after the page became visible.", error);
+          });
+        }
+        if (radioOn && !rafPulse) rafPulse = requestAnimationFrame(pulseFrame);
+      };
+
+      if (audioCtx?.state === "suspended") {
+        audioCtx.resume().then(resumePlayback).catch((error) => {
+          console.warn("Could not resume the radio audio context.", error);
+        });
+      } else {
+        resumePlayback();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!document.hidden) begin();
 
     const gestureEvents = ["pointerdown", "touchstart", "keydown", "click"] as const;
     for (const evt of gestureEvents) {
@@ -392,6 +443,7 @@ export function useBackgroundMusic() {
       pulseRef.current = 0;
       setterRef.current = () => {};
       santaSetterRef.current = () => {};
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       cancelAnimationFrame(rafPulse);
       window.clearInterval(timer);
       window.clearTimeout(hoHoTimeout);

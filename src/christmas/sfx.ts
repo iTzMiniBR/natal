@@ -996,7 +996,7 @@ type AmbienceTarget = {
 const AMBIENCE_TARGETS: Record<AmbienceMode, AmbienceTarget> = {
   yard: { wind: 0.055, windFreq: 560, fire: 0, glass: 0, cosmic: 0.008 },
   cabin: { wind: 0.018, windFreq: 300, fire: 0.07, glass: 0, cosmic: 0.01 },
-  globe: { wind: 0.014, windFreq: 420, fire: 0, glass: 0.045, cosmic: 0.012 },
+  globe: { wind: 0.014, windFreq: 420, fire: 0, glass: 0, cosmic: 0.012 },
   leo: { wind: 0.024, windFreq: 560, fire: 0, glass: 0, cosmic: 0.046 },
   sky: { wind: 0.04, windFreq: 620, fire: 0, glass: 0, cosmic: 0.022 },
 };
