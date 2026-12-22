@@ -24,11 +24,11 @@ const MEDIA: Array<{
   { file: "cat-yawn.gif", animated: true },
   { file: "cat-blurry.jpg", animated: false },
   { file: "cat-stare.jpg", animated: false },
-  { file: "mike.png", animated: false },
-  { file: "vclegal.png", animated: false, opacity: 0.25, onTop: true },
-  { file: "brega.png", animated: false, opacity: 0.25, onTop: true },
-  { file: "msgs.png", animated: false, opacity: 0.25, onTop: true },
-  { file: "nsei.png", animated: false, opacity: 0.25, onTop: true },
+  { file: "mike.webp", animated: false },
+  { file: "vclegal.webp", animated: false, opacity: 0.25, onTop: true },
+  { file: "brega.webp", animated: false, opacity: 0.25, onTop: true },
+  { file: "msgs.webp", animated: false, opacity: 0.25, onTop: true },
+  { file: "nsei.webp", animated: false, opacity: 0.25, onTop: true },
 ];
 
 // Scattered across the moon's upper half (angles 0..PI sweep from the right
@@ -205,7 +205,7 @@ type StaticAsset = { texture: THREE.Texture; width: number; height: number };
 const staticCache = new Map<string, Promise<StaticAsset>>();
 const imageLoader = new THREE.ImageLoader();
 
-/** Plain PNG/JPEG sticker: a single frame, same brightness rules as the GIFs. */
+/** Static sticker image: one frame, with the same brightness as the GIFs. */
 function loadStaticAsset(url: string): Promise<StaticAsset> {
   const cached = staticCache.get(url);
   if (cached) return cached;
@@ -339,7 +339,7 @@ export function createMoonGifs(
       opacity: media.opacity ?? 1,
       alphaTest: 0.08,
       depthWrite: false,
-      // The PNG notes sit above the moon and should never be clipped by the
+      // The note stickers sit above the moon and should never be clipped by the
       // foreground yard passing in front of it while the camera pans.
       depthTest: !media.onTop,
       fog: false,

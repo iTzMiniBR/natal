@@ -451,7 +451,7 @@ export function createGlobeModel(): GlobeModel {
 
   const textureLoader = new THREE.TextureLoader();
   textureLoader.load(
-    `${import.meta.env.BASE_URL}images/globo-canarana.png`,
+    `${import.meta.env.BASE_URL}images/globo-canarana.webp`,
     (loaded) => {
       const source = loaded.image as HTMLImageElement | undefined;
       let texture: THREE.Texture = loaded;
